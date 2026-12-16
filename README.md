@@ -56,49 +56,52 @@ erDiagram
 ```
 
 ### 2. Party, Relationships & Faith Profiles
-mermaid
+```mermaid
 erDiagram
-REF_STATUS ||--o{ PARTY : operation_status
-REF_PARTYTYPE ||--o{ PARTY : classifies
-PARTY ||--o{ PARTY_RELIGIOUSPROFILE : has_profile
-REF_RELIGION ||--o{ RELIGIOUS_DENOMINATION : groups
-RELIGIOUS_DENOMINATION ||--o{ PARTY_RELIGIOUSPROFILE : defines
-PARTY ||--o{ PARTYRELATIONSHIP : parent_party
-PARTY ||--o{ PARTYRELATIONSHIP : child_party
-REF_RELATIONSHIPTYPE ||--o{ PARTYRELATIONSHIP : categorizes
-PARTY ||--o{ PARTYROLEASSIGNMENT : assigned_to
-REF_ROLE ||--o{ PARTYROLEASSIGNMENT : defines_role
-PARTY ||--o{ PARTYMODE_OF_CONTACT : has_contact
-PARTYCONTACTTYPE ||--o{ PARTYMODE_OF_CONTACT : categorizes_contact
+    REF_STATUS ||--o{ PARTY : operation_status
+    REF_PARTYTYPE ||--o{ PARTY : classifies
+    PARTY ||--o{ PARTY_RELIGIOUSPROFILE : has_profile
+    REF_RELIGION ||--o{ RELIGIOUS_DENOMINATION : groups
+    RELIGIOUS_DENOMINATION ||--o{ PARTY_RELIGIOUSPROFILE : defines
+    PARTY ||--o{ PARTYRELATIONSHIP : parent_party
+    PARTY ||--o{ PARTYRELATIONSHIP : child_party
+    REF_RELATIONSHIPTYPE ||--o{ PARTYRELATIONSHIP : categorizes
+    PARTY ||--o{ PARTYROLEASSIGNMENT : assigned_to
+    REF_ROLE ||--o{ PARTYROLEASSIGNMENT : defines_role
+    PARTY ||--o{ PARTYMODE_OF_CONTACT : has_contact
+    PARTYCONTACTTYPE ||--o{ PARTYMODE_OF_CONTACT : categorizes_contact
+```
 ### 3. Services, Schedules & Rota Assignments
-mermaid
+```mermaid
 erDiagram
-PARTY ||--o{ PARTYSERVICE : offers
-REF_SERVICETYPE ||--o{ PARTYSERVICE : classifies_service
-PARTYSERVICE ||--o{ PARTYSERVICESCHEDULE : scheduled_in
-REF_DAYOFWEEK ||--o{ PARTYSERVICESCHEDULE : on_day
-REF_TIMESLOT ||--o{ PARTYSERVICESCHEDULE : during_slot
-PARTYSERVICESCHEDULE ||--o{ ACTIVITIESASSIGNMENT : generates_slot
-PARTY ||--o{ ACTIVITIESASSIGNMENT : hosts_activity
-REF_ACTIVITYTYPE ||--o{ ACTIVITIESASSIGNMENT : defines_activity
-ACTIVITIESASSIGNMENT ||--o| ACTIVITYASSIGNMENT_INDIVIDUAL : staffs
-PARTY ||--o{ ACTIVITYASSIGNMENT_INDIVIDUAL : individual_assigned
+    PARTY ||--o{ PARTYSERVICE : offers
+    REF_SERVICETYPE ||--o{ PARTYSERVICE : classifies_service
+    PARTYSERVICE ||--o{ PARTYSERVICESCHEDULE : scheduled_in
+    REF_DAYOFWEEK ||--o{ PARTYSERVICESCHEDULE : on_day
+    REF_TIMESLOT ||--o{ PARTYSERVICESCHEDULE : during_slot
+    PARTYSERVICESCHEDULE ||--o{ ACTIVITIESASSIGNMENT : generates_slot
+    PARTY ||--o{ ACTIVITIESASSIGNMENT : hosts_activity
+    REF_ACTIVITYTYPE ||--o{ ACTIVITIESASSIGNMENT : defines_activity
+    ACTIVITIESASSIGNMENT ||--o| ACTIVITYASSIGNMENT_INDIVIDUAL : staffs
+    PARTY ||--o{ ACTIVITYASSIGNMENT_INDIVIDUAL : individual_assigned
+```
 ### 4. Compliance & Vetting
-mermaid
+```mermaid
 erDiagram
-PARTYROLEASSIGNMENT ||--o{ INDIVIDUAL_COMPLIANCE : requires_vetting
-REF_COMPLIANCECHECKTYPE ||--o{ INDIVIDUAL_COMPLIANCE : check_type
-REF_INDIVIDUAL_COMPLIANCECHECK ||--o{ INDIVIDUAL_COMPLIANCE : check_level
-REF_STATUS ||--o{ INDIVIDUAL_COMPLIANCE : compliance_status
+    PARTYROLEASSIGNMENT ||--o{ INDIVIDUAL_COMPLIANCE : requires_vetting
+    REF_COMPLIANCECHECKTYPE ||--o{ INDIVIDUAL_COMPLIANCE : check_type
+    REF_INDIVIDUAL_COMPLIANCECHECK ||--o{ INDIVIDUAL_COMPLIANCE : check_level
+    REF_STATUS ||--o{ INDIVIDUAL_COMPLIANCE : compliance_status
+```
 ### 5. Locations & Addresses
-mermaid
+```mermaid
 erDiagram
-COUNTRY_LOOKUP ||--o{ STATE_LOOKUP : contains_state
-COUNTRY_LOOKUP ||--o{ CITY_LOOKUP : contains_city
-STATE_LOOKUP ||--o{ CITY_LOOKUP : maps_city
-CITY_LOOKUP ||--o{ PINCODE_LOOKUP : maps_pincode
-PINCODE_LOOKUP ||--o{ ADDRESS : locates_address
----
+    COUNTRY_LOOKUP ||--o{ STATE_LOOKUP : contains_state
+    COUNTRY_LOOKUP ||--o{ CITY_LOOKUP : contains_city
+    STATE_LOOKUP ||--o{ CITY_LOOKUP : maps_city
+    CITY_LOOKUP ||--o{ PINCODE_LOOKUP : maps_pincode
+    PINCODE_LOOKUP ||--o{ ADDRESS : locates_address
+```
 
 ## Complete Table Reference (32 Tables)
 
