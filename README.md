@@ -29,29 +29,31 @@ The `public` schema contains **32 tables** grouped into five functional domains:
 ## Entity-Relationship Diagrams (by Domain)
 
 ### 1. Tenant & Access Control
-mermaid
+
+```mermaid
 erDiagram
-TENANT ||--o{ PARTY : scopes
-USERAPP ||--o{ USERPARTYMAPPING : maps
-PARTY ||--o{ USERPARTYMAPPING : grants_access
-REF_ACCESSROLE {
-char ref_accessroleid PK
-char ref_accessroledesc
-}
-TENANT {
-uuid tenantid PK
-varchar tenantname
-}
-USERAPP {
-uuid userid PK
-text username
-text status
-}
-USERPARTYMAPPING {
-uuid userid PK
-int partyid PK
-uuid ref_accessroleid
-}
+    TENANT ||--o{ PARTY : scopes
+    USERAPP ||--o{ USERPARTYMAPPING : maps
+    PARTY ||--o{ USERPARTYMAPPING : grants_access
+    REF_ACCESSROLE {
+        char ref_accessroleid PK
+        char ref_accessroledesc
+    }
+    TENANT {
+        uuid tenantid PK
+        varchar tenantname
+    }
+    USERAPP {
+        uuid userid PK
+        text username
+        text status
+    }
+    USERPARTYMAPPING {
+        uuid userid PK
+        int partyid PK
+        uuid ref_accessroleid
+    }
+```
 
 ### 2. Party, Relationships & Faith Profiles
 mermaid
