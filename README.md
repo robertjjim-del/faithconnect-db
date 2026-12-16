@@ -43,7 +43,7 @@ erDiagram
         uuid tenantid PK
         varchar tenantname
     }
-    USERAPP {
+USERAPP {
         uuid userid PK
         text username
         text status
