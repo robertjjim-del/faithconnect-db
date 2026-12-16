@@ -4,13 +4,25 @@ PostgreSQL database schema, lookup entities, and table documentation for **Faith
 
 ## Schema Overview
 
-The `public` schema contains **31 tables** grouped into five functional domains:
+The `public` schema contains **32 tables** grouped into five functional domains:
 
 - **Tenant & Access Control (`tenant`, `userapp`, `userpartymapping`, `ref_accessrole`)** — Multi-tenant isolation, system accounts, and role-based access mappings.
 - **Party, Relationships & Faith Profiles (`party`, `partyrelationship`, `party_religiousprofile`, `partyroleassignment`, `partymode_of_contact`, `ref_partytype`, `ref_relationshiptype`, `ref_role`, `ref_religion`, `religious_denomination`, `partycontacttype`, `ref_status`)** — Organizations, faith bodies, trusts, charities, individuals, hierarchies, roles, contact endpoints, and lifecycle statuses.
 - **Services, Schedules & Rota Assignments (`partyservice`, `partyserviceschedule`, `activitiesassignment`, `activityassignment_individual`, `ref_servicetype`, `ref_dayofweek`, `ref_timeslot`, `ref_activitytype`)** — Recurring services, weekly schedules, time slots, activity slots, and individual rota/volunteer assignments.
-- **Compliance & Vetting (`individual_compliance`, `ref_compliancechecktype`, `ref_individual_compliancecheck`)** — Vetting checks (such as DBS, safeguarding, and right to work) and check levels tied to role assignments.
+- **Compliance & Vetting (`individual_compliance`, `ref_compliancechecktype`, `ref_individual_compliancecheck`)** — Vetting checks (DBS, safeguarding, right to work) and check levels tied to role assignments.
 - **Locations & Addresses (`address`, `pincode_lookup`, `city_lookup`, `state_lookup`, `country_lookup`)** — Country, state/region, city, postcode/pincode lookups, and physical addresses.
+
+---
+
+## Key User Flows & UI / Developer Handoff
+
+1. **Tenant & Organization Onboarding (`tenant` -> `party` -> `party_religiousprofile` -> `address` / `partymode_of_contact`)** — Create a `tenant` workspace, register the primary faith body or charity in `party` (with `partytypeid` and `operation_status`), and capture governance/registration details in `party_religiousprofile` alongside contact channels (`partymode_of_contact`) and location fields (`country_lookup` -> `state_lookup` -> `city_lookup` -> `pincode_lookup` -> `address`).
+2. **Hierarchy & Affiliation Management (`partyrelationship` + `ref_relationshiptype`)** — Link parent and child organizations (e.g., Diocese -> Church, Trust -> Branch) over effective date ranges (`validfromdate`, `validtodate`).
+3. **Member, Leader & Volunteer Role Assignment (`party` -> `partyroleassignment` + `ref_role`)** — Assign individuals (`party`) to ministry or governance roles over a `startdate`–`enddate` window.
+4. **Compliance & Safeguarding Tracking (`partyroleassignment` -> `individual_compliance`)** — Track vetting checks (`DBS`, `Safeguarding Training`, `Right to Work`) per role assignment with `issuedate`, `expirydate`, `issuingauthority`, `checkleveld`, and `statusid`.
+5. **Service Scheduling & Volunteer Rota (`partyservice` -> `partyserviceschedule` -> `activitiesassignment` -> `activityassignment_individual`)** — Define recurring services, weekly schedules (`ref_dayofweek` + `ref_timeslot`), activity slots (`ref_activitytype`), and individual assignments by `assignmentdate`.
+6. **App Login & Role-Based Permissions (`userapp` -> `userpartymapping` + `ref_accessrole`)** — Map authenticated users (`userapp`) to `party` records with scoped access roles.
+7. **UI Dropdown & Reference Data Rule** — Drive dropdowns and status badges dynamically from `ref_*` and `*_lookup` tables rather than hardcoding enum values in frontend code.
 
 ---
 
@@ -56,8 +68,6 @@ erDiagram
     PARTY ||--o{ PARTYMODE_OF_CONTACT : has_contact
     PARTYCONTACTTYPE ||--o{ PARTYMODE_OF_CONTACT : categorizes_contact
 
-
-
 erDiagram
     PARTY ||--o{ PARTYSERVICE : offers
     REF_SERVICETYPE ||--o{ PARTYSERVICE : classifies_service
@@ -69,8 +79,6 @@ erDiagram
     REF_ACTIVITYTYPE ||--o{ ACTIVITIESASSIGNMENT : defines_activity
     ACTIVITIESASSIGNMENT ||--o| ACTIVITYASSIGNMENT_INDIVIDUAL : staffs
     PARTY ||--o{ ACTIVITYASSIGNMENT_INDIVIDUAL : individual_assigned
-
-
 
 erDiagram
     PARTYROLEASSIGNMENT ||--o{ INDIVIDUAL_COMPLIANCE : requires_vetting
@@ -85,18 +93,19 @@ erDiagram
     CITY_LOOKUP ||--o{ PINCODE_LOOKUP : maps_pincode
     PINCODE_LOOKUP ||--o{ ADDRESS : locates_address
 
+
 Domain,Table,Purpose
 Tenant & Access,tenant,"Top-level tenants (tenantid, tenantname, createddate)."
 Tenant & Access,userapp,"System user accounts (userid, username, status, login/create timestamps)."
 Tenant & Access,userpartymapping,Links userapp accounts to party records and access roles.
-Tenant & Access,ref_accessrole,"Lookup of application access roles (e.g., Admin, Coordinator, Volunteer/Viewer, Read Only)."
+Tenant & Access,ref_accessrole,"Lookup of application access roles (Admin, Coordinator, Volunteer/Viewer, Read Only)."
 Party & Faith,party,"Core organizations, faith bodies, trusts, charities, and individuals."
 Party & Faith,party_religiousprofile,"Faith, governance, mission, and registration identifiers (charity, CIC, trust)."
 Party & Faith,partyrelationship,"Parent-child party relationships with effective date ranges (validfromdate, validtodate)."
 Party & Faith,partyroleassignment,"Role assignments for parties over a date range (startdate, enddate)."
 Party & Faith,partymode_of_contact,"Contact values (email, phone, mobile, website, social) and primary flag."
-Party & Faith,ref_partytype,"Lookup of party classifications (e.g., Church, Mosque, Temple, Charity, Trust, Diocese, Individual)."
-Party & Faith,ref_relationshiptype,"Lookup of relationship types (e.g., Belongs to, Under Authority Of, Branch Of, Affiliated With)."
+Party & Faith,ref_partytype,"Lookup of party classifications (Church, Mosque, Temple, Charity, Trust, Diocese, Individual)."
+Party & Faith,ref_relationshiptype,"Lookup of relationship types (Belongs to, Under Authority Of, Branch Of, Affiliated With)."
 Party & Faith,ref_role,"Lookup of organizational, ministry, and governance roles."
 Party & Faith,ref_religion,Lookup of religions and non-religious classifications.
 Party & Faith,religious_denomination,Lookup of denominations linked to a religionid.
@@ -106,15 +115,21 @@ Services & Rota,partyservice,Services or recurring programs offered by a party.
 Services & Rota,partyserviceschedule,Schedule entries linking a service to days of the week and time slots.
 Services & Rota,activitiesassignment,"Planned activity slots tied to a party, service, and service schedule."
 Services & Rota,activityassignment_individual,Individual assignments to an activity slot on a specific assignmentdate.
-Services & Rota,ref_servicetype,"Lookup of service types (e.g., Sunday Worship, Daily Prayer, Youth Service, Bible Study)."
+Services & Rota,ref_servicetype,"Lookup of service types (Sunday Worship, Daily Prayer, Youth Service, Bible Study, Festival Service)."
 Services & Rota,ref_dayofweek,Lookup of days of the week (Monday through Sunday).
 Services & Rota,ref_timeslot,"Lookup of recurring time slots (starttime, endtime, timeslotlabel)."
-Services & Rota,ref_activitytype,"Lookup of activity/rota types (e.g., Speaker, Welcome/Rota Team, Tea Preparation, Song Team)."
+Services & Rota,ref_activitytype,"Lookup of activity/rota types (Speaker, Welcome/Rota Team, Tea Preparation, Song Team)."
 Compliance,individual_compliance,"Vetting/compliance records (DBS, safeguarding, right to work) with issue and expiry dates."
 Compliance,ref_compliancechecktype,Lookup of compliance check categories.
-Compliance,ref_individual_compliancecheck,"Lookup of vetting check levels (e.g., Basic, Standard, Enhanced)."
+Compliance,ref_individual_compliancecheck,"Lookup of vetting check levels (Basic, Standard, Enhanced)."
 Locations,address,Physical street addresses linked to postcode/city/state/country lookup values.
 Locations,pincode_lookup,"Lookup of postcodes/pincodes mapped to city, state, and country."
 Locations,city_lookup,Lookup of cities mapped to state and country.
 Locations,state_lookup,Lookup of states or regions mapped to country.
 Locations,country_lookup,"Lookup of countries (e.g., UK, IN)."
+
+
+Schema Maintenance Notes
+Full SQL DDL lives in schema.sql (exported via pg_dump with --schema-only --schema=public --no-owner --no-privileges).
+
+Note that schema.sql currently contains duplicate foreign key constraints on party (party_operation_status_fkey / party_operation_status_fkey1 and party_partytypeid_fkey / party_partytypeid_fkey1) and pincode_lookup (pincode_lookup_citynamecode_countrycode_statecode_fkey and ..._fkey1), plus a type mismatch between ref_accessrole.ref_accessroleid (character(18)) and userpartymapping.ref_accessroleid (uuid)—worth cleaning up before production rollout.
