@@ -1,13 +1,120 @@
 ﻿# faithconnect-db
 
-PostgreSQL database schema, lookup entities, and table documentation for FaithConnect (Supabase).
+PostgreSQL database schema, lookup entities, and table documentation for **FaithConnect** (`wesormuqtuabidhlidhs` on Supabase).
 
-## Core Entity-Relationship Diagram
+## Schema Overview
+
+The `public` schema contains **31 tables** grouped into five functional domains:
+
+- **Tenant & Access Control (`tenant`, `userapp`, `userpartymapping`, `ref_accessrole`)** — Multi-tenant isolation, system accounts, and role-based access mappings.
+- **Party, Relationships & Faith Profiles (`party`, `partyrelationship`, `party_religiousprofile`, `partyroleassignment`, `partymode_of_contact`, `ref_partytype`, `ref_relationshiptype`, `ref_role`, `ref_religion`, `religious_denomination`, `partycontacttype`, `ref_status`)** — Organizations, faith bodies, trusts, charities, individuals, hierarchies, roles, contact endpoints, and lifecycle statuses.
+- **Services, Schedules & Rota Assignments (`partyservice`, `partyserviceschedule`, `activitiesassignment`, `activityassignment_individual`, `ref_servicetype`, `ref_dayofweek`, `ref_timeslot`, `ref_activitytype`)** — Recurring services, weekly schedules, time slots, activity slots, and individual rota/volunteer assignments.
+- **Compliance & Vetting (`individual_compliance`, `ref_compliancechecktype`, `ref_individual_compliancecheck`)** — Vetting checks (such as DBS, safeguarding, and right to work) and check levels tied to role assignments.
+- **Locations & Addresses (`address`, `pincode_lookup`, `city_lookup`, `state_lookup`, `country_lookup`)** — Country, state/region, city, postcode/pincode lookups, and physical addresses.
+
+---
+
+## Entity-Relationship Diagrams (by Domain)
+
+### 1. Tenant & Access Control
 
 ```mermaid
 erDiagram
-    COUNTRY_LOOKUP ||--o{ CITY_LOOKUP : contains
-    PARTY ||--o{ PARTYROLEASSIGNMENT : holds
-    ROLE ||--o{ PARTYROLEASSIGNMENT : defines
-    PARTYROLEASSIGNMENT ||--o{ INDIVIDUAL_COMPLIANCE : requires
+    TENANT ||--o{ PARTY : scopes
+    USERAPP ||--o{ USERPARTYMAPPING : maps
+    PARTY ||--o{ USERPARTYMAPPING : grants_access
+    REF_ACCESSROLE {
+        char ref_accessroleid PK
+        char ref_accessroledesc
+    }
+    TENANT {
+        uuid tenantid PK
+        varchar tenantname
+    }
+    USERAPP {
+        uuid userid PK
+        text username
+        text status
+    }
+    USERPARTYMAPPING {
+        uuid userid PK
+        int partyid PK
+        uuid ref_accessroleid
+    }
 
+erDiagram
+    REF_STATUS ||--o{ PARTY : operation_status
+    REF_PARTYTYPE ||--o{ PARTY : classifies
+    PARTY ||--o{ PARTY_RELIGIOUSPROFILE : has_profile
+    REF_RELIGION ||--o{ RELIGIOUS_DENOMINATION : groups
+    RELIGIOUS_DENOMINATION ||--o{ PARTY_RELIGIOUSPROFILE : defines
+    PARTY ||--o{ PARTYRELATIONSHIP : parent_party
+    PARTY ||--o{ PARTYRELATIONSHIP : child_party
+    REF_RELATIONSHIPTYPE ||--o{ PARTYRELATIONSHIP : categorizes
+    PARTY ||--o{ PARTYROLEASSIGNMENT : assigned_to
+    REF_ROLE ||--o{ PARTYROLEASSIGNMENT : defines_role
+    PARTY ||--o{ PARTYMODE_OF_CONTACT : has_contact
+    PARTYCONTACTTYPE ||--o{ PARTYMODE_OF_CONTACT : categorizes_contact
+
+
+
+erDiagram
+    PARTY ||--o{ PARTYSERVICE : offers
+    REF_SERVICETYPE ||--o{ PARTYSERVICE : classifies_service
+    PARTYSERVICE ||--o{ PARTYSERVICESCHEDULE : scheduled_in
+    REF_DAYOFWEEK ||--o{ PARTYSERVICESCHEDULE : on_day
+    REF_TIMESLOT ||--o{ PARTYSERVICESCHEDULE : during_slot
+    PARTYSERVICESCHEDULE ||--o{ ACTIVITIESASSIGNMENT : generates_slot
+    PARTY ||--o{ ACTIVITIESASSIGNMENT : hosts_activity
+    REF_ACTIVITYTYPE ||--o{ ACTIVITIESASSIGNMENT : defines_activity
+    ACTIVITIESASSIGNMENT ||--o| ACTIVITYASSIGNMENT_INDIVIDUAL : staffs
+    PARTY ||--o{ ACTIVITYASSIGNMENT_INDIVIDUAL : individual_assigned
+
+
+
+erDiagram
+    PARTYROLEASSIGNMENT ||--o{ INDIVIDUAL_COMPLIANCE : requires_vetting
+    REF_COMPLIANCECHECKTYPE ||--o{ INDIVIDUAL_COMPLIANCE : check_type
+    REF_INDIVIDUAL_COMPLIANCECHECK ||--o{ INDIVIDUAL_COMPLIANCE : check_level
+    REF_STATUS ||--o{ INDIVIDUAL_COMPLIANCE : compliance_status
+
+erDiagram
+    COUNTRY_LOOKUP ||--o{ STATE_LOOKUP : contains_state
+    COUNTRY_LOOKUP ||--o{ CITY_LOOKUP : contains_city
+    STATE_LOOKUP ||--o{ CITY_LOOKUP : maps_city
+    CITY_LOOKUP ||--o{ PINCODE_LOOKUP : maps_pincode
+    PINCODE_LOOKUP ||--o{ ADDRESS : locates_address
+
+Domain,Table,Purpose
+Tenant & Access,tenant,"Top-level tenants (tenantid, tenantname, createddate)."
+Tenant & Access,userapp,"System user accounts (userid, username, status, login/create timestamps)."
+Tenant & Access,userpartymapping,Links userapp accounts to party records and access roles.
+Tenant & Access,ref_accessrole,"Lookup of application access roles (e.g., Admin, Coordinator, Volunteer/Viewer, Read Only)."
+Party & Faith,party,"Core organizations, faith bodies, trusts, charities, and individuals."
+Party & Faith,party_religiousprofile,"Faith, governance, mission, and registration identifiers (charity, CIC, trust)."
+Party & Faith,partyrelationship,"Parent-child party relationships with effective date ranges (validfromdate, validtodate)."
+Party & Faith,partyroleassignment,"Role assignments for parties over a date range (startdate, enddate)."
+Party & Faith,partymode_of_contact,"Contact values (email, phone, mobile, website, social) and primary flag."
+Party & Faith,ref_partytype,"Lookup of party classifications (e.g., Church, Mosque, Temple, Charity, Trust, Diocese, Individual)."
+Party & Faith,ref_relationshiptype,"Lookup of relationship types (e.g., Belongs to, Under Authority Of, Branch Of, Affiliated With)."
+Party & Faith,ref_role,"Lookup of organizational, ministry, and governance roles."
+Party & Faith,ref_religion,Lookup of religions and non-religious classifications.
+Party & Faith,religious_denomination,Lookup of denominations linked to a religionid.
+Party & Faith,partycontacttype,"Lookup of contact methods (Email, Phone, Mobile, Website, Fax, Social Media, Postal Address)."
+Party & Faith,ref_status,"Lookup of lifecycle statuses (Active, Inactive, Pending, Suspended, Closed, Archived, Draft)."
+Services & Rota,partyservice,Services or recurring programs offered by a party.
+Services & Rota,partyserviceschedule,Schedule entries linking a service to days of the week and time slots.
+Services & Rota,activitiesassignment,"Planned activity slots tied to a party, service, and service schedule."
+Services & Rota,activityassignment_individual,Individual assignments to an activity slot on a specific assignmentdate.
+Services & Rota,ref_servicetype,"Lookup of service types (e.g., Sunday Worship, Daily Prayer, Youth Service, Bible Study)."
+Services & Rota,ref_dayofweek,Lookup of days of the week (Monday through Sunday).
+Services & Rota,ref_timeslot,"Lookup of recurring time slots (starttime, endtime, timeslotlabel)."
+Services & Rota,ref_activitytype,"Lookup of activity/rota types (e.g., Speaker, Welcome/Rota Team, Tea Preparation, Song Team)."
+Compliance,individual_compliance,"Vetting/compliance records (DBS, safeguarding, right to work) with issue and expiry dates."
+Compliance,ref_compliancechecktype,Lookup of compliance check categories.
+Compliance,ref_individual_compliancecheck,"Lookup of vetting check levels (e.g., Basic, Standard, Enhanced)."
+Locations,address,Physical street addresses linked to postcode/city/state/country lookup values.
+Locations,pincode_lookup,"Lookup of postcodes/pincodes mapped to city, state, and country."
+Locations,city_lookup,Lookup of cities mapped to state and country.
+Locations,state_lookup,Lookup of states or regions mapped to country.
+Locations,country_lookup,"Lookup of countries (e.g., UK, IN)."
