@@ -31,7 +31,7 @@ class AuthService:
         user = User(
             userid=str(uuid.uuid4()),
             username=varRegisterRequest.username,
-            password=hash_password(data.password),
+            password=hash_password(varRegisterRequest.password),
             firstname=varRegisterRequest.firstname,
             lastname=varRegisterRequest.lastname,
             status="active",
@@ -53,8 +53,8 @@ class AuthService:
             return None
 
         token = create_token({
-            "userid": user.userid,
-            "username": user.username
+            "userid": str(user.userid),
+            "username": user.username,
         })
 
         return {"user": user, "token": token}
