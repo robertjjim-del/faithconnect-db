@@ -112,7 +112,6 @@ COMMENT ON VIEW public.individual_compliance_current IS 'Compliance records with
 -- ---------------------------------------------------------------------------
 -- ref_role is the only role table, so the role here refers to it, exactly as in
 -- user_tenants. The old column was a uuid and matched no role table.
--- ref_accessrole is left in place, but nothing uses it any more.
 ALTER TABLE public.userpartymapping
     DROP COLUMN ref_accessroleid,
     ADD COLUMN role_id integer NOT NULL,
@@ -123,6 +122,9 @@ ALTER TABLE public.userpartymapping
         FOREIGN KEY (role_id) REFERENCES public.ref_role (roleid)
         ON UPDATE RESTRICT ON DELETE RESTRICT;
 COMMENT ON TABLE public.userpartymapping IS 'Mapping linking system users to parties, with a role from ref_role.';
+
+-- The second role table is no longer needed. The undo script restores its rows.
+DROP TABLE public.ref_accessrole;
 
 -- ---------------------------------------------------------------------------
 -- 8. Let the database number new records, as it already does for `party`
