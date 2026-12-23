@@ -1,6 +1,8 @@
 import flet as ft
 import httpx
 
+from member_screens import BLUE, INK, MUTED, NAVY, MemberScreens, summary
+
 # On Windows desktop / local preview use http://127.0.0.1:8000
 # On a real phone on the same Wi-Fi, use http://<YOUR-PC-IP>:8000
 API_BASE = "http://127.0.0.1:8000"
@@ -46,16 +48,13 @@ def home_labels(data: dict, username: str, is_admin: bool) -> dict:
     role = (data.get("role_name") or "").strip() or ("Admin" if is_admin else "Member")
     return {
         "welcome": f"Welcome to {church}" if church else "Welcome to FaithConnect",
-        "name": full_name or username,
-        "role": f"Role: {role}",
+        "person": f"{full_name or username}, {role}",
     }
 
 
 def main(page: ft.Page):
     page.title = "FaithConnect"
     page.theme_mode = ft.ThemeMode.LIGHT
-    page.padding = 24
-    page.scroll = ft.ScrollMode.AUTO
 
     # Mobile-friendly width when previewing on Windows
     page.window.width = 400
@@ -67,7 +66,7 @@ def main(page: ft.Page):
         "username": None,
         "role": "member",
         "is_admin": False,
-        "labels": {"welcome": "", "name": "", "role": ""},
+        "labels": {"welcome": "", "person": ""},
     }
 
     status_text = ft.Text("", selectable=True)
@@ -103,9 +102,9 @@ def main(page: ft.Page):
     )
 
     # --- Welcome / Home Controls ---
-    welcome_church_text = ft.Text("", size=24, weight=ft.FontWeight.BOLD)
-    welcome_user_text = ft.Text("", size=16, color=ft.Colors.BLUE_GREY_700)
-    role_badge_text = ft.Text("", size=13, weight=ft.FontWeight.W_600)
+    welcome_church_text = ft.Text("", size=26, weight=ft.FontWeight.BOLD, color=INK)
+    welcome_user_text = ft.Text("", size=16, color=MUTED)
+    members_summary = ft.Text("", size=14, color=MUTED)
 
     def set_status(message: str, color=ft.Colors.BLUE_GREY_700):
         status_text.value = message
@@ -117,68 +116,140 @@ def main(page: ft.Page):
         p2 = reg_password_confirm.value or ""
 
         if p2 and p1 != p2:
-            reg_password_confirm.error_text = "Passwords do not match"
+            reg_password_confirm.error = "Passwords do not match"
         else:
-            reg_password_confirm.error_text = None
+            reg_password_confirm.error = None
 
         page.update()
 
     reg_password.on_change = validate_password_match
     reg_password_confirm.on_change = validate_password_match
 
-    def show_login(_e=None):
-        home_view.visible = False
-        admin_register_view.visible = False
-        auth_section.visible = True
-        login_view.visible = True
-        forgot_view.visible = False
+    def show_screen(view, title=None, on_back=None, action=None, scroll=True):
+        """Show one screen and hide the others.
+
+        `title` adds the blue bar, `on_back` its back arrow and `action` a
+        floating button. Use `scroll=False` for a screen that scrolls by itself.
+        """
+        for screen in (auth_section, home_view, admin_register_view,
+                       members.list_view, members.details_view):
+            screen.visible = screen is view
+        app_name.visible = title is None
+        page.appbar = ft.AppBar(
+            title=ft.Text(title, size=20, weight=ft.FontWeight.W_500),
+            leading=ft.IconButton(
+                ft.Icons.ARROW_BACK, icon_color=ft.Colors.WHITE, tooltip="Back", on_click=on_back
+            ) if on_back else None,
+            automatically_imply_leading=False,
+            center_title=False,
+            bgcolor=NAVY,
+            color=ft.Colors.WHITE,
+        ) if title else None
+        page.floating_action_button = action
+        page.scroll = ft.ScrollMode.AUTO if scroll else None
+        page.padding = ft.Padding.all(24 if scroll else 0)
+        status_box.padding = ft.Padding.symmetric(horizontal=0 if scroll else 16)
+        content.expand = not scroll
         set_status("")
 
+    def show_login(_e=None):
+        login_view.visible = True
+        forgot_view.visible = False
+        show_screen(auth_section)
+
     def show_forgot_password(_e=None):
-        home_view.visible = False
-        admin_register_view.visible = False
-        auth_section.visible = True
         login_view.visible = False
         forgot_view.visible = True
         if login_username.value and login_username.value.strip():
             forgot_email.value = login_username.value.strip()
-        set_status("")
+        show_screen(auth_section)
 
     def show_home(_e=None):
-        auth_section.visible = False
-        forgot_view.visible = False
-        admin_register_view.visible = False
-        home_view.visible = True
         welcome_church_text.value = session["labels"]["welcome"]
-        welcome_user_text.value = session["labels"]["name"]
-        role_badge_text.value = session["labels"]["role"]
-        role_badge_text.color = (
-            ft.Colors.INDIGO_700 if session["is_admin"] else ft.Colors.BLUE_GREY_600
-        )
-        admin_register_btn.visible = session["is_admin"]
-        set_status("")
+        welcome_user_text.value = session["labels"]["person"]
+        members_card.visible = admin_register_card.visible = session["is_admin"]
+        members_summary.value = "See who is registered"
+        show_screen(home_view, "FaithConnect")
+        if session["is_admin"] and members.load():
+            members_summary.value = summary(members.members)
+            page.update()
 
-    def show_admin_register(_e=None):
+    def show_members(_e=None):
+        show_screen(
+            members.list_view,
+            "Members",
+            on_back=show_home,
+            action=ft.FloatingActionButton(
+                content="Register member",
+                icon=ft.Icons.ADD,
+                bgcolor=BLUE,
+                foreground_color=ft.Colors.WHITE,
+                shape=ft.StadiumBorder(),
+                on_click=lambda _e: show_admin_register(on_back=show_members),
+            ),
+            scroll=False,
+        )
+        if members.load():
+            page.update()
+
+    def show_member_details():
+        show_screen(members.details_view, "Member details", on_back=show_members)
+
+    def show_admin_register(_e=None, on_back=None):
         if not session["is_admin"]:
             show_home()
             set_status("Access denied: Only admins can register new users.", ft.Colors.RED_700)
             return
-        auth_section.visible = False
-        home_view.visible = False
-        admin_register_view.visible = True
-        set_status("")
+        show_screen(admin_register_view, "Register member", on_back=on_back or show_home)
+
+    def call_api(method: str, path: str, json=None, done: str = ""):
+        """Send a signed-in request. Returns the JSON, or None after showing the error."""
+        spinner.visible = True
+        page.update()
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.request(
+                    method,
+                    f"{API_BASE}{path}",
+                    json=json,
+                    headers={"Authorization": f"Bearer {session['token']}"},
+                )
+        except httpx.HTTPError as exc:
+            spinner.visible = False
+            set_status(f"Connection error: {exc}", ft.Colors.RED_700)
+            return None
+        spinner.visible = False
+        if resp.is_success:
+            set_status(done, ft.Colors.GREEN_700)
+            return resp.json()
+        if resp.status_code == 401:
+            handle_logout(None)
+            set_status("Please sign in again.", ft.Colors.RED_700)
+            return None
+        try:
+            detail = resp.json()["detail"]
+        except (ValueError, KeyError, TypeError):
+            detail = None
+        set_status(
+            detail if isinstance(detail, str) else f"Something went wrong ({resp.status_code}).",
+            ft.Colors.RED_700,
+        )
+        return None
+
+    members = MemberScreens(page, call_api, on_open_member=show_member_details)
 
     def handle_logout(_e):
         session["token"] = None
         session["username"] = None
         session["role"] = "member"
         session["is_admin"] = False
-        session["labels"] = {"welcome": "", "name": "", "role": ""}
+        session["labels"] = {"welcome": "", "person": ""}
+        members.clear()
         login_password.value = ""
         reg_username.value = ""
         reg_password.value = ""
         reg_password_confirm.value = ""
-        reg_password_confirm.error_text = None
+        reg_password_confirm.error = None
         reg_firstname.value = ""
         reg_lastname.value = ""
         show_login()
@@ -253,33 +324,37 @@ def main(page: ft.Page):
         password = reg_password.value or ""
         password_confirm = reg_password_confirm.value or ""
 
-        reg_username.error_text = None
-        reg_password.error_text = None
-        reg_password_confirm.error_text = None
+        reg_username.error = None
+        reg_password.error = None
+        reg_password_confirm.error = None
 
         if not username:
-            reg_username.error_text = "Username is required"
+            reg_username.error = "Username is required"
             set_status("Username and both password fields are required.", ft.Colors.RED_700)
             page.update()
             return
 
         if not password or not password_confirm:
             if not password:
-                reg_password.error_text = "Temporary password is required"
+                reg_password.error = "Temporary password is required"
             if not password_confirm:
-                reg_password_confirm.error_text = "Please confirm the password"
+                reg_password_confirm.error = "Please confirm the password"
             set_status("Username and both password fields are required.", ft.Colors.RED_700)
             page.update()
             return
 
+        if not (reg_firstname.value or "").strip() or not (reg_lastname.value or "").strip():
+            set_status("First name and last name are required.", ft.Colors.RED_700)
+            return
+
         if password != password_confirm:
-            reg_password_confirm.error_text = "Passwords do not match"
+            reg_password_confirm.error = "Passwords do not match"
             set_status("Passwords do not match. Please re-enter both entries.", ft.Colors.RED_700)
             page.update()
             return
 
         if len(password) < 8:
-            reg_password.error_text = "Must be at least 8 characters"
+            reg_password.error = "Must be at least 8 characters"
             set_status("Password must be at least 8 characters long.", ft.Colors.RED_700)
             page.update()
             return
@@ -290,8 +365,8 @@ def main(page: ft.Page):
         payload = {
             "username": username,
             "password": password,
-            "firstname": (reg_firstname.value or "").strip() or None,
-            "lastname": (reg_lastname.value or "").strip() or None,
+            "firstname": reg_firstname.value.strip(),
+            "lastname": reg_lastname.value.strip(),
         }
 
         headers = {}
@@ -316,7 +391,7 @@ def main(page: ft.Page):
                 reg_username.value = ""
                 reg_password.value = ""
                 reg_password_confirm.value = ""
-                reg_password_confirm.error_text = None
+                reg_password_confirm.error = None
                 reg_firstname.value = ""
                 reg_lastname.value = ""
             else:
@@ -420,83 +495,94 @@ def main(page: ft.Page):
         visible=True,
     )
 
-    admin_register_btn = ft.Button(
-        content=ft.Text("Admin: Register User"),
-        icon=ft.Icons.PERSON_ADD,
-        on_click=show_admin_register,
-        visible=False,
+    def home_card(icon, title: str, subtitle: ft.Text, on_click) -> ft.Container:
+        return ft.Container(
+            content=ft.Row(
+                [
+                    ft.Icon(icon, size=28, color=BLUE),
+                    ft.Column(
+                        [ft.Text(title, size=17, weight=ft.FontWeight.W_500, color=INK), subtitle],
+                        spacing=2,
+                        expand=True,
+                    ),
+                    ft.Icon(ft.Icons.CHEVRON_RIGHT, size=20, color=MUTED),
+                ],
+                spacing=16,
+            ),
+            padding=ft.Padding.symmetric(horizontal=16, vertical=15),
+            border=ft.Border.all(1, "#B9C5D8"),
+            border_radius=12,
+            ink=True,
+            on_click=on_click,
+        )
+
+    members_card = home_card(
+        ft.Icons.PEOPLE_OUTLINE, "Members", members_summary, show_members
+    )
+    admin_register_card = home_card(
+        ft.Icons.PERSON_ADD_ALT,
+        "Register member",
+        ft.Text("Create a sign-in for someone new", size=14, color=MUTED),
+        show_admin_register,
     )
 
     home_view = ft.Column(
         controls=[
-            ft.Divider(),
-            ft.Icon(ft.Icons.CHURCH, size=56, color=ft.Colors.BLUE_700),
+            ft.Row([ft.Icon(ft.Icons.CHURCH, size=52, color=BLUE)]),
             welcome_church_text,
             welcome_user_text,
-            role_badge_text,
             ft.Container(height=8),
-            admin_register_btn,
-            ft.Button(
-                content=ft.Text("Logout"),
-                icon=ft.Icons.LOGOUT,
-                on_click=handle_logout,
-            ),
+            members_card,
+            admin_register_card,
+            ft.Container(height=8),
+            ft.OutlinedButton("Log out", icon=ft.Icons.LOGOUT, height=48, on_click=handle_logout),
         ],
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         spacing=12,
         visible=False,
     )
 
     admin_register_view = ft.Column(
         controls=[
-            ft.Divider(),
-            ft.Row(
-                controls=[
-                    ft.Icon(ft.Icons.ADMIN_PANEL_SETTINGS, color=ft.Colors.INDIGO_700),
-                    ft.Text("Admin: Register New Member", size=20, weight=ft.FontWeight.W_600),
-                ],
-                spacing=8,
-            ),
             ft.Text(
-                "Create a user ID and temporary password to share with the member.",
-                size=13,
-                color=ft.Colors.GREY_700,
+                "Create a username and temporary password to share with the member.",
+                size=15,
+                color=MUTED,
             ),
             reg_username,
             reg_password,
             reg_password_confirm,
             reg_firstname,
             reg_lastname,
-            ft.Container(
-                content=ft.Button(
-                    content=ft.Text("Create Member Account"),
-                    icon=ft.Icons.PERSON_ADD,
-                    on_click=handle_register,
-                ),
-                width=350,
-            ),
-            ft.TextButton(
-                "Back to Home",
-                icon=ft.Icons.ARROW_BACK,
-                on_click=show_home,
+            ft.FilledButton(
+                "Create member account",
+                height=50,
+                bgcolor=BLUE,
+                color=ft.Colors.WHITE,
+                on_click=handle_register,
             ),
         ],
-        spacing=12,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        spacing=18,
         visible=False,
     )
 
-    page.add(
-        ft.Column(
-            controls=[
-                ft.Text("FaithConnect", size=28, weight=ft.FontWeight.BOLD),
-                auth_section,
-                home_view,
-                admin_register_view,
-                spinner,
-                status_text,
-            ],
-            spacing=14,
-        )
+    app_name = ft.Text("FaithConnect", size=28, weight=ft.FontWeight.BOLD)
+    status_box = ft.Container(content=ft.Column([spinner, status_text], tight=True))
+    content = ft.Column(
+        controls=[
+            app_name,
+            auth_section,
+            home_view,
+            members.list_view,
+            members.details_view,
+            admin_register_view,
+            status_box,
+        ],
+        spacing=14,
     )
+    page.add(content)
+    show_login()
 
 
 if __name__ == "__main__":

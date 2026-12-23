@@ -170,6 +170,8 @@ Only a logged-in admin can create accounts through `POST /register`. Each new ac
 python -m app.create_admin --username you@example.com
 ```
 
+In the app, admins can list the members of their own church, change a member's role, and deactivate or reactivate an account. The routes are in `app/api/members.py`. An admin cannot change their own role or status, and cannot deactivate someone who also belongs to another church, because the account status is shared by all of a person's churches.
+
 ## Schema Maintenance Notes
 
 - Full SQL DDL lives in `schema.sql` (live structure as of 2026-12-23, in the layout of `pg_dump --schema-only --schema=public --no-owner --no-privileges`).
