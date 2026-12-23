@@ -123,7 +123,8 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
     What it does:
         Validates credentials via `AuthService.login`. Returns HTTP 401 if the
         username/password pair is invalid, and HTTP 403 if the account is
-        disabled. The response includes `role` so the app can show admin screens.
+        disabled. The response includes `role` so the app can show admin screens,
+        and the church, person and role names shown on the home screen.
 
     Usage:
         POST /login

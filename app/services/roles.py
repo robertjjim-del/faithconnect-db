@@ -2,7 +2,8 @@
 
 What this file is:
     Read-only authorization query helper that resolves a user's tenant-scoped
-    role from `public.user_tenants` and `public.ref_role`, and normalizes
+    role from `public.user_tenants` and `public.ref_role`, plus the church name
+    from `public.tenant`, and normalizes
     administrative role names into a canonical `"admin"` / `"member"` tier.
 
 Why this file is placed here:
@@ -52,8 +53,10 @@ def get_user_tenant_role(
     """Resolve a user's tenant membership and normalized role.
 
     Returns:
-        `{"tenant_id": ..., "role_name": ..., "role": ...}`. When no matching
-        membership row exists, returns `role="member"` and `role_name=None`.
+        `{"tenant_id": ..., "tenant_name": ..., "role_name": ..., "role": ...}`.
+        When no matching membership row exists, returns `role="member"` and
+        `None` for both names. A membership without a role still returns its
+        church, with `role="member"` and `role_name=None`.
 
     Maintenance note for graduates:
         - When `tenant_id` is omitted, `ORDER BY ut.tenantid LIMIT 1` picks a
@@ -66,9 +69,12 @@ def get_user_tenant_role(
         """
         SELECT
             ut.tenantid::text AS tenant_id,
+            t.tenantname      AS tenant_name,
             rr.rolename       AS role_name
         FROM public.user_tenants ut
-        JOIN public.ref_role rr
+        JOIN public.tenant t
+          ON t.tenantid = ut.tenantid
+        LEFT JOIN public.ref_role rr
           ON rr.roleid = ut.role_id
         WHERE ut.userid::text = :user_id
           AND (
@@ -85,11 +91,17 @@ def get_user_tenant_role(
     }
     row = db.execute(sql, params).mappings().first()
     if not row:
-        return {"tenant_id": tenant_id, "role_name": None, "role": "member"}
+        return {
+            "tenant_id": tenant_id,
+            "tenant_name": None,
+            "role_name": None,
+            "role": "member",
+        }
 
     role_name = row["role_name"]
     return {
         "tenant_id": row["tenant_id"],
+        "tenant_name": row["tenant_name"],
         "role_name": role_name,
         "role": normalize_role(role_name),
     }

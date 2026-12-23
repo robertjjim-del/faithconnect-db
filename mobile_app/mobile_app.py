@@ -34,6 +34,23 @@ def extract_is_admin(data: dict) -> bool:
     return False
 
 
+def home_labels(data: dict, username: str, is_admin: bool) -> dict:
+    """Build the home screen text from the /login response.
+
+    Falls back to general wording when the account has no church, name or role.
+    """
+    user = data.get("user") or {}
+    names = [(user.get(key) or "").strip() for key in ("firstname", "lastname")]
+    full_name = " ".join(name for name in names if name)
+    church = (data.get("tenant_name") or "").strip()
+    role = (data.get("role_name") or "").strip() or ("Admin" if is_admin else "Member")
+    return {
+        "welcome": f"Welcome to {church}" if church else "Welcome to FaithConnect",
+        "name": full_name or username,
+        "role": f"Role: {role}",
+    }
+
+
 def main(page: ft.Page):
     page.title = "FaithConnect"
     page.theme_mode = ft.ThemeMode.LIGHT
@@ -50,6 +67,7 @@ def main(page: ft.Page):
         "username": None,
         "role": "member",
         "is_admin": False,
+        "labels": {"welcome": "", "name": "", "role": ""},
     }
 
     status_text = ft.Text("", selectable=True)
@@ -85,6 +103,7 @@ def main(page: ft.Page):
     )
 
     # --- Welcome / Home Controls ---
+    welcome_church_text = ft.Text("", size=24, weight=ft.FontWeight.BOLD)
     welcome_user_text = ft.Text("", size=16, color=ft.Colors.BLUE_GREY_700)
     role_badge_text = ft.Text("", size=13, weight=ft.FontWeight.W_600)
 
@@ -130,8 +149,9 @@ def main(page: ft.Page):
         forgot_view.visible = False
         admin_register_view.visible = False
         home_view.visible = True
-        welcome_user_text.value = f"Signed in as: {session['username']}"
-        role_badge_text.value = f"Role: {'Admin' if session['is_admin'] else 'Member'}"
+        welcome_church_text.value = session["labels"]["welcome"]
+        welcome_user_text.value = session["labels"]["name"]
+        role_badge_text.value = session["labels"]["role"]
         role_badge_text.color = (
             ft.Colors.INDIGO_700 if session["is_admin"] else ft.Colors.BLUE_GREY_600
         )
@@ -153,6 +173,7 @@ def main(page: ft.Page):
         session["username"] = None
         session["role"] = "member"
         session["is_admin"] = False
+        session["labels"] = {"welcome": "", "name": "", "role": ""}
         login_password.value = ""
         reg_username.value = ""
         reg_password.value = ""
@@ -209,6 +230,7 @@ def main(page: ft.Page):
                     session["username"] = login_username.value.strip()
                     session["is_admin"] = is_admin
                     session["role"] = "admin" if is_admin else "member"
+                    session["labels"] = home_labels(data, session["username"], is_admin)
                     login_password.value = ""
                     show_home()
                 else:
@@ -407,11 +429,7 @@ def main(page: ft.Page):
         controls=[
             ft.Divider(),
             ft.Icon(ft.Icons.CHURCH, size=56, color=ft.Colors.BLUE_700),
-            ft.Text(
-                "Welcome to the South London Brethren Church",
-                size=24,
-                weight=ft.FontWeight.BOLD,
-            ),
+            welcome_church_text,
             welcome_user_text,
             role_badge_text,
             ft.Container(height=8),

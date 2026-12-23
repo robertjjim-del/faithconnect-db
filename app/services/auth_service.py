@@ -136,6 +136,7 @@ class AuthService:
                 "lastname": user.lastname,
             },
             "tenant_id": membership["tenant_id"],
+            "tenant_name": membership["tenant_name"],
             "role": membership["role"],
             "role_name": membership["role_name"],
             "token": token,

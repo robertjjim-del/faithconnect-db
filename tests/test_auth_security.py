@@ -154,6 +154,32 @@ def test_login_returns_role_but_no_password(client, db):
     assert (data["role"], data["tenant_id"]) == ("admin", TENANT_ID)
 
 
+def test_login_returns_names_for_the_home_screen(client, db):
+    add_user(db, "pastor@x.org", role_id=1)
+    db.execute(text("UPDATE userapp SET firstname = 'Ann', lastname = 'Lee'"))
+    db.commit()
+    data = login(client, "pastor@x.org").json()
+    assert (data["user"]["firstname"], data["user"]["lastname"]) == ("Ann", "Lee")
+    assert (data["tenant_name"], data["role_name"]) == ("Grace", "Pastor")
+
+
+def test_login_returns_church_when_member_has_no_role(client, db):
+    user_id = add_user(db, "member@x.org")
+    db.execute(
+        text("INSERT INTO user_tenants (userid, tenantid) VALUES (:id, :tenant)"),
+        {"id": user_id, "tenant": TENANT_ID},
+    )
+    db.commit()
+    data = login(client, "member@x.org").json()
+    assert (data["tenant_name"], data["role_name"], data["role"]) == ("Grace", None, "member")
+
+
+def test_login_works_without_a_church(client, db):
+    add_user(db, "member@x.org")
+    data = login(client, "member@x.org").json()
+    assert (data["tenant_name"], data["role_name"], data["role"]) == (None, None, "member")
+
+
 @pytest.mark.parametrize("status", ["disabled", "pending", "", None])
 def test_inactive_accounts_cannot_log_in(client, db, status):
     add_user(db, "member@x.org", status=status)
