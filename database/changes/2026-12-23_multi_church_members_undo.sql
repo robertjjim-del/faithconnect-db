@@ -1,0 +1,43 @@
+-- Undoes 2026-12-23_multi_church_members.sql.
+--
+-- WARNING: this deletes all memberships, and the link from each address and
+-- role to its church. It stops without changing anything if a rota slot has more
+-- than one row, or if userpartymapping has rows, because the old structure
+-- cannot hold them.
+
+BEGIN;
+
+ALTER TABLE public.individual_compliance
+    ALTER COLUMN individualcomplianceid DROP IDENTITY;
+ALTER TABLE public.partymode_of_contact
+    ALTER COLUMN contactid DROP IDENTITY;
+ALTER TABLE public.address
+    ALTER COLUMN addressid DROP IDENTITY;
+ALTER TABLE public.partyroleassignment
+    ALTER COLUMN partyroleassignment DROP IDENTITY;
+
+ALTER TABLE public.userpartymapping
+    DROP CONSTRAINT userpartymapping_ref_accessroleid_fkey,
+    DROP CONSTRAINT userpartymapping_partyid_fkey,
+    ALTER COLUMN ref_accessroleid TYPE uuid USING ref_accessroleid::text::uuid;
+
+DROP VIEW public.individual_compliance_current;
+
+ALTER TABLE public.activityassignment_individual
+    DROP CONSTRAINT activityassignment_individual_pkey,
+    ADD CONSTRAINT activityassignment_individual_pkey PRIMARY KEY (activitiesassignmentid),
+    ALTER COLUMN assignmentdate DROP NOT NULL;
+
+ALTER TABLE public.address DROP COLUMN partyid;
+
+ALTER TABLE public.partyroleassignment
+    DROP COLUMN organisationpartyid,
+    DROP COLUMN tenantid;
+
+DROP TABLE public.partymembership;
+
+ALTER TABLE public.party
+    DROP CONSTRAINT party_partyid_tenantid_key,
+    ALTER COLUMN tenantid DROP NOT NULL;
+
+COMMIT;
