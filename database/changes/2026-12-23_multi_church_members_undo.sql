@@ -17,9 +17,10 @@ ALTER TABLE public.partyroleassignment
     ALTER COLUMN partyroleassignment DROP IDENTITY;
 
 ALTER TABLE public.userpartymapping
-    DROP CONSTRAINT userpartymapping_ref_accessroleid_fkey,
     DROP CONSTRAINT userpartymapping_partyid_fkey,
-    ALTER COLUMN ref_accessroleid TYPE uuid USING ref_accessroleid::text::uuid;
+    DROP COLUMN role_id,
+    ADD COLUMN ref_accessroleid uuid NOT NULL;
+COMMENT ON TABLE public.userpartymapping IS 'Mapping linking system users to parties and access roles.';
 
 DROP VIEW public.individual_compliance_current;
 

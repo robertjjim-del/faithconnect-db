@@ -110,15 +110,19 @@ COMMENT ON VIEW public.individual_compliance_current IS 'Compliance records with
 -- ---------------------------------------------------------------------------
 -- 7. Logins: link one login to the person's record in each tenant
 -- ---------------------------------------------------------------------------
--- The access role was a uuid, which could never match ref_accessrole.
+-- ref_role is the only role table, so the role here refers to it, exactly as in
+-- user_tenants. The old column was a uuid and matched no role table.
+-- ref_accessrole is left in place, but nothing uses it any more.
 ALTER TABLE public.userpartymapping
-    ALTER COLUMN ref_accessroleid TYPE character(18) USING ref_accessroleid::text,
+    DROP COLUMN ref_accessroleid,
+    ADD COLUMN role_id integer NOT NULL,
     ADD CONSTRAINT userpartymapping_partyid_fkey
         FOREIGN KEY (partyid) REFERENCES public.party (partyid)
         ON UPDATE RESTRICT ON DELETE RESTRICT,
-    ADD CONSTRAINT userpartymapping_ref_accessroleid_fkey
-        FOREIGN KEY (ref_accessroleid) REFERENCES public.ref_accessrole (ref_accessroleid)
+    ADD CONSTRAINT userpartymapping_role_id_fkey
+        FOREIGN KEY (role_id) REFERENCES public.ref_role (roleid)
         ON UPDATE RESTRICT ON DELETE RESTRICT;
+COMMENT ON TABLE public.userpartymapping IS 'Mapping linking system users to parties, with a role from ref_role.';
 
 -- ---------------------------------------------------------------------------
 -- 8. Let the database number new records, as it already does for `party`
