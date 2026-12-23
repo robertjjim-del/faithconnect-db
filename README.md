@@ -4,9 +4,9 @@ PostgreSQL database schema, lookup entities, and table documentation for **Faith
 
 ## Schema Overview
 
-The `public` schema contains **32 tables** grouped into five functional domains:
+The `public` schema contains **34 tables** grouped into five functional domains:
 
-- **Tenant & Access Control (`tenant`, `userapp`, `userpartymapping`, `ref_accessrole`)** — Multi-tenant isolation, system accounts, and role-based access mappings.
+- **Tenant & Access Control (`tenant`, `user_tenants`, `userapp`, `password_reset_tokens`, `userpartymapping`, `ref_accessrole`)** — Multi-tenant isolation, system accounts, and role-based access mappings.
 - **Party, Relationships & Faith Profiles (`party`, `partyrelationship`, `party_religiousprofile`, `partyroleassignment`, `partymode_of_contact`, `ref_partytype`, `ref_relationshiptype`, `ref_role`, `ref_religion`, `religious_denomination`, `partycontacttype`, `ref_status`)** — Organizations, faith bodies, trusts, charities, individuals, hierarchies, roles, contact endpoints, and lifecycle statuses.
 - **Services, Schedules & Rota Assignments (`partyservice`, `partyserviceschedule`, `activitiesassignment`, `activityassignment_individual`, `ref_servicetype`, `ref_dayofweek`, `ref_timeslot`, `ref_activitytype`)** — Recurring services, weekly schedules, time slots, activity slots, and individual rota/volunteer assignments.
 - **Compliance & Vetting (`individual_compliance`, `ref_compliancechecktype`, `ref_individual_compliancecheck`)** — Vetting checks (DBS, safeguarding, right to work) and check levels tied to role assignments.
@@ -33,6 +33,9 @@ The `public` schema contains **32 tables** grouped into five functional domains:
 ```mermaid
 erDiagram
     TENANT ||--o{ PARTY : scopes
+    TENANT ||--o{ USER_TENANTS : has_members
+    USERAPP ||--o{ USER_TENANTS : belongs_to
+    USERAPP ||--o{ PASSWORD_RESET_TOKENS : requests
     USERAPP ||--o{ USERPARTYMAPPING : maps
     PARTY ||--o{ USERPARTYMAPPING : grants_access
     REF_ACCESSROLE {
@@ -42,6 +45,21 @@ erDiagram
     TENANT {
         uuid tenantid PK
         varchar tenantname
+        text slug
+        text logo_url
+        int statusid
+    }
+    USER_TENANTS {
+        uuid userid PK
+        uuid tenantid PK
+        int role_id
+    }
+    PASSWORD_RESET_TOKENS {
+        bigint token_id PK
+        uuid userid
+        varchar token_hash
+        timestamptz expires_at
+        timestamptz used_at
     }
     USERAPP {
         uuid userid PK
@@ -107,8 +125,10 @@ erDiagram
 
 | Domain | Table | Purpose |
 | :--- | :--- | :--- |
-| Tenant & Access | `tenant` | Top-level tenants (`tenantid`, `tenantname`, `createddate`). |
+| Tenant & Access | `tenant` | Top-level tenants (`tenantid`, `tenantname`, `createddate`, `slug`, `logo_url`, `statusid`). |
+| Tenant & Access | `user_tenants` | Links `userapp` accounts to `tenant` records with a role from `ref_role`. |
 | Tenant & Access | `userapp` | System user accounts (`userid`, `username`, `status`, login/create timestamps). |
+| Tenant & Access | `password_reset_tokens` | Hashed, expiring password-reset tokens per `userapp` account. |
 | Tenant & Access | `userpartymapping` | Links `userapp` accounts to `party` records and access roles. |
 | Tenant & Access | `ref_accessrole` | Lookup of application access roles (Admin, Coordinator, Volunteer/Viewer, Read Only). |
 | Party & Faith | `party` | Core organizations, faith bodies, trusts, charities, and individuals. |
@@ -144,7 +164,7 @@ erDiagram
 
 ## Schema Maintenance Notes
 
-- Full SQL DDL lives in `schema.sql` (exported via `pg_dump` with `--schema-only --schema=public --no-owner --no-privileges`).
+- Full SQL DDL lives in `schema.sql` (live structure as of 2026-12-23, in the layout of `pg_dump --schema-only --schema=public --no-owner --no-privileges`).
 - Note that `schema.sql` currently contains duplicate foreign key constraints on `party` (`party_operation_status_fkey` / `party_operation_status_fkey1` and `party_partytypeid_fkey` / `party_partytypeid_fkey1`) and `pincode_lookup` (`pincode_lookup_citynamecode_countrycode_statecode_fkey` and `..._fkey1`), plus a type mismatch between `ref_accessrole.ref_accessroleid` (`character(18)`) and `userpartymapping.ref_accessroleid` (`uuid`)—worth cleaning up before production rollout.
 - 
 
