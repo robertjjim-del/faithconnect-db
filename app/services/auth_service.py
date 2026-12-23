@@ -113,6 +113,15 @@ class AuthService:
             logger.warning("Login refused for inactive userid=%s", user.userid)
             raise AccountDisabledError
 
+        return self.start_session(user)
+
+    def start_session(self, user: User) -> dict:
+        """Record the sign-in and return the user's details, role and Bearer token.
+
+        Usage:
+            Only for a user who has just proved who they are, with a password or
+            with a valid password-reset link.
+        """
         user.lastlogindate = datetime.now(timezone.utc)
         self.db.commit()
         self.db.refresh(user)

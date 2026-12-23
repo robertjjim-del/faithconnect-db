@@ -5,13 +5,12 @@ Created on Wed May 20 21:55:17 2026
 @author: jsharon
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin
 from app.core.logger import get_logger
-from app.core.security import hash_password
 from app.db.session import get_db
 from app.schemas.auth import RegisterRequest
 from app.services.auth_service import AccountDisabledError, AuthService
@@ -159,6 +158,7 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
 def forgot_password(
     payload: ForgotPasswordRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     """Initiate a password-reset email for the requested account.
@@ -175,29 +175,30 @@ def forgot_password(
     message = request_password_reset(
         db=db,
         username=payload.username,
+        send_later=background_tasks.add_task,
         requested_ip=client_ip,
     )
     return MessageResponse(message=message)
 
 
-@router.post("/reset-password", response_model=MessageResponse)
+@router.post("/reset-password")
 def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
-    """Complete a password reset using a valid reset token.
+    """Complete a password reset using a valid reset token, and sign the user in.
 
     What it does:
         Verifies the reset token and updates the user's hashed password via
-        `confirm_password_reset`. Returns HTTP 400 on invalid/expired tokens.
+        `confirm_password_reset`. Returns the same response as POST /login, so
+        the app can open the home screen, or HTTP 400 on invalid/expired tokens.
 
     Usage:
         POST /reset-password
         Body: {"token": "<token-from-email>", "new_password": "new-strong-password"}
     """
     try:
-        confirm_password_reset(
+        user = confirm_password_reset(
             db=db,
             token=payload.token,
             new_password=payload.new_password,
-            hash_password_fn=hash_password,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -205,4 +206,4 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
             detail=str(exc),
         ) from exc
 
-    return MessageResponse(message="Password has been reset. You can now log in.")
+    return AuthService(db).start_session(user)

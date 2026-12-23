@@ -10,13 +10,15 @@ Why this file is placed here:
     router (`app/api/auth.py`) and keeps SMTP details inside `app/services/email.py`.
 
 How this is used:
-    - Call `request_password_reset(db, username, requested_ip)` to generate a
-      short-lived reset token, invalidate earlier unused tokens, commit the
-      record, and email the reset URL.
+    - Call `request_password_reset(db, username, send_later, requested_ip)` to
+      generate a short-lived reset token, invalidate earlier unused tokens,
+      commit the record, and queue the email with the reset URL.
     - Call `confirm_password_reset(db, token, new_password)` to verify an
-      unused, non-expired token, update `userapp.password`, and mark `used_at`.
+      unused, non-expired token, update `userapp.password`, mark `used_at` and
+      return the user, who can then be signed in.
 """
 
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 import hashlib
 import os
@@ -30,6 +32,7 @@ from app.core.logger import get_logger
 from app.core.security import hash_password
 from app.models.password_reset_token import PasswordResetToken
 from app.models.user import User
+from app.repositories.user_repository import UserRepository
 from app.services.email import send_password_reset_email
 
 # ==============================================================================
@@ -39,6 +42,8 @@ from app.services.email import send_password_reset_email
 GENERIC_RESPONSE = (
     "If an account exists for that username, a password reset link has been sent."
 )
+
+INVALID_LINK = "This reset link is not valid or has expired. Please ask for a new one."
 
 logger = get_logger(__name__)
 
@@ -75,12 +80,21 @@ def _build_reset_url(base_url: str, raw_token: str) -> str:
     return urlunsplit(parts._replace(query=urlencode(query_params)))
 
 
+def _send_reset_email(to_email: str, reset_url: str, ttl_minutes: int) -> None:
+    """Send the email, and log a failure. It runs after the response has gone out."""
+    try:
+        send_password_reset_email(to_email, reset_url, ttl_minutes)
+    except (OSError, ValueError):  # smtplib errors are OSErrors
+        logger.exception("Could not send the password reset email. Check the SMTP settings")
+
+
 # ==============================================================================
 # Public Service Functions
 # ==============================================================================
 def request_password_reset(
     db: Session,
     username: str,
+    send_later: Callable[..., None],
     requested_ip: str | None = None,
 ) -> str:
     """Issue a one-time password-reset token and dispatch the recovery email.
@@ -90,13 +104,12 @@ def request_password_reset(
           or persisted in `password_reset_tokens`.
         - Prior unused tokens for the same user are invalidated before inserting
           the replacement token.
+        - `send_later` is `BackgroundTasks.add_task`. Sending after the response
+          keeps the reply equally fast, and equally successful, for accounts
+          that exist and accounts that do not.
     """
-    normalized = (username or "").strip().lower()
-    if not normalized:
-        return GENERIC_RESPONSE
-
-    user = db.query(User).filter(User.username.ilike(normalized)).first()
-    if not user:
+    user = UserRepository(db).get_by_username(username)
+    if not user or not user.is_active:
         return GENERIC_RESPONSE
 
     now = datetime.now(timezone.utc)
@@ -121,10 +134,10 @@ def request_password_reset(
     db.commit()
 
     base_url = os.getenv(
-        "RESET_LINK_BASE_URL", "http://127.0.0.1:8000/reset-password"
+        "RESET_LINK_BASE_URL", "http://127.0.0.1:8550/reset-password"
     )
     reset_url = _build_reset_url(base_url, raw_token)
-    send_password_reset_email(to_email=user.username, reset_url=reset_url)
+    send_later(_send_reset_email, user.username, reset_url, ttl_minutes)
 
     return GENERIC_RESPONSE
 
@@ -133,17 +146,18 @@ def confirm_password_reset(
     db: Session,
     token: str,
     new_password: str,
-    hash_password_fn=hash_password,
-) -> None:
+) -> User:
     """Validate a reset token, update the user's password hash, and consume it.
+
+    Returns the user, so the caller can sign them in.
 
     Raises:
         ValueError: If the token is missing, unknown, expired, already used,
-            or no matching user account exists.
+            or the account no longer exists or is disabled.
     """
     cleaned_token = (token or "").strip()
     if not cleaned_token:
-        raise ValueError("Invalid or expired reset token.")
+        raise ValueError(INVALID_LINK)
 
     now = datetime.now(timezone.utc)
     token_hash = _hash_token(cleaned_token)
@@ -155,16 +169,19 @@ def confirm_password_reset(
             PasswordResetToken.used_at.is_(None),
             PasswordResetToken.expires_at > now,
         )
+        # Two requests with the same link must not both succeed.
+        .with_for_update()
         .first()
     )
     if not record:
-        raise ValueError("Invalid or expired reset token.")
+        raise ValueError(INVALID_LINK)
 
-    user = db.query(User).filter(User.userid == _to_uuid(record.userid)).first()
-    if not user:
-        raise ValueError("Account not found.")
+    user = UserRepository(db).get_by_id(record.userid)
+    if not user or not user.is_active:
+        raise ValueError(INVALID_LINK)
 
     # Update credential and consume the token in a single transaction.
-    user.password = hash_password_fn(new_password)
+    user.password = hash_password(new_password)
     record.used_at = now
     db.commit()
+    return user

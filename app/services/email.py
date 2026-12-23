@@ -21,6 +21,7 @@ How this is used:
 
 import os
 import smtplib
+import ssl
 from email.message import EmailMessage
 
 from app.core.logger import get_logger
@@ -47,8 +48,8 @@ def _parse_smtp_port() -> int:
     return port
 
 
-def send_password_reset_email(to_email: str, reset_url: str) -> None:
-    """Send a password-reset link to `to_email` via STARTTLS SMTP.
+def send_password_reset_email(to_email: str, reset_url: str, ttl_minutes: int) -> None:
+    """Send a password-reset link to `to_email` over encrypted SMTP.
 
     What it does:
         Builds a plain-text `EmailMessage` and delivers it over SMTP. Falls back
@@ -58,11 +59,12 @@ def send_password_reset_email(to_email: str, reset_url: str) -> None:
         send_password_reset_email(
             to_email="member@example.com",
             reset_url="https://app.example.com/reset-password?token=...",
+            ttl_minutes=30,
         )
 
     Maintenance note for graduates:
-        - `starttls()` assumes submission ports such as `587`. If your provider
-          requires implicit TLS on port `465`, switch to `smtplib.SMTP_SSL`.
+        - Port `465` uses TLS from the start. Every other port, such as `587`,
+          is upgraded with STARTTLS.
         - Avoid logging raw `reset_url` query tokens in production environments
           where log aggregators are shared.
     """
@@ -80,7 +82,8 @@ def send_password_reset_email(to_email: str, reset_url: str) -> None:
     msg["To"] = to_email
     msg.set_content(
         "We received a request to reset your FaithConnect password.\n\n"
-        f"Reset your password using this link (expires soon): {reset_url}\n\n"
+        f"Choose a new password here:\n{reset_url}\n\n"
+        f"The link works once and expires in {ttl_minutes} minutes.\n\n"
         "If you did not request this, you can safely ignore this email."
     )
 
@@ -88,11 +91,15 @@ def send_password_reset_email(to_email: str, reset_url: str) -> None:
     username = os.getenv("SMTP_USERNAME")
     password = os.getenv("SMTP_PASSWORD")
 
-    # Open, upgrade to TLS, authenticate if credentials are provided, and send.
-    with smtplib.SMTP(smtp_host, port, timeout=15) as server:
-        server.ehlo()
-        server.starttls()
-        server.ehlo()
+    # Check the mail server's certificate, so the login and link stay private.
+    tls = ssl.create_default_context()
+    if port == 465:
+        connection = smtplib.SMTP_SSL(smtp_host, port, timeout=15, context=tls)
+    else:
+        connection = smtplib.SMTP(smtp_host, port, timeout=15)
+    with connection as server:
+        if port != 465:
+            server.starttls(context=tls)
         if username and password:
             server.login(username, password)
         server.send_message(msg)

@@ -1,3 +1,6 @@
+import argparse
+from urllib.parse import parse_qs, urlsplit
+
 import flet as ft
 import httpx
 
@@ -10,6 +13,7 @@ API_BASE = "http://127.0.0.1:8000"
 LOGIN_PATH = "/login"
 REGISTER_PATH = "/register"
 FORGOT_PASSWORD_PATH = "/forgot-password"
+RESET_PASSWORD_PATH = "/reset-password"
 ME_PATH = "/me"  # Optional fallback if /login doesn't return role/is_admin
 
 
@@ -50,6 +54,14 @@ def home_labels(data: dict, username: str, is_admin: bool) -> dict:
         "welcome": f"Welcome to {church}" if church else "Welcome to FaithConnect",
         "person": f"{full_name or username}, {role}",
     }
+
+
+def reset_token_from_route(route: str | None) -> str | None:
+    """Return the token when the app was opened from a password-reset email link."""
+    parts = urlsplit(route or "")
+    if parts.path.rstrip("/") != RESET_PASSWORD_PATH:
+        return None
+    return parse_qs(parts.query).get("token", [""])[0]
 
 
 def main(page: ft.Page):
@@ -101,6 +113,19 @@ def main(page: ft.Page):
         keyboard_type=ft.KeyboardType.EMAIL,
     )
 
+    # --- Reset Password Controls ---
+    reset_password_new = ft.TextField(
+        label="New password",
+        password=True,
+        can_reveal_password=True,
+        helper="At least 8 characters",
+    )
+    reset_password_confirm = ft.TextField(
+        label="Confirm new password",
+        password=True,
+        can_reveal_password=True,
+    )
+
     # --- Welcome / Home Controls ---
     welcome_church_text = ft.Text("", size=26, weight=ft.FontWeight.BOLD, color=INK)
     welcome_user_text = ft.Text("", size=16, color=MUTED)
@@ -131,7 +156,7 @@ def main(page: ft.Page):
         `title` adds the blue bar, `on_back` its back arrow and `action` a
         floating button. Use `scroll=False` for a screen that scrolls by itself.
         """
-        for screen in (auth_section, home_view, admin_register_view,
+        for screen in (auth_section, reset_view, home_view, admin_register_view,
                        members.list_view, members.details_view):
             screen.visible = screen is view
         app_name.visible = title is None
@@ -163,6 +188,10 @@ def main(page: ft.Page):
         if login_username.value and login_username.value.strip():
             forgot_email.value = login_username.value.strip()
         show_screen(auth_section)
+
+    def show_reset_password():
+        reset_password_new.value = reset_password_confirm.value = ""
+        show_screen(reset_view)
 
     def show_home(_e=None):
         welcome_church_text.value = session["labels"]["welcome"]
@@ -269,6 +298,20 @@ def main(page: ft.Page):
             pass
         return False
 
+    def start_session(data: dict, client: httpx.Client):
+        """Open the home screen from the response of /login or /reset-password."""
+        token = data.get("access_token") or data.get("token")
+        is_admin = extract_is_admin(data)
+        if not is_admin and token:
+            is_admin = fetch_current_user_admin_status(client, token)
+
+        session["token"] = token
+        session["username"] = (data.get("user") or {}).get("username") or ""
+        session["is_admin"] = is_admin
+        session["role"] = "admin" if is_admin else "member"
+        session["labels"] = home_labels(data, session["username"], is_admin)
+        show_home()
+
     def handle_login(_e):
         if not login_username.value.strip() or not login_password.value:
             set_status("Username and password are required.", ft.Colors.RED_700)
@@ -287,23 +330,8 @@ def main(page: ft.Page):
                 resp = client.post(f"{API_BASE}{LOGIN_PATH}", json=payload)
 
                 if resp.is_success:
-                    data = (
-                        resp.json()
-                        if "application/json" in resp.headers.get("content-type", "")
-                        else {}
-                    )
-                    token = data.get("access_token") or data.get("token")
-                    is_admin = extract_is_admin(data)
-                    if not is_admin and token:
-                        is_admin = fetch_current_user_admin_status(client, token)
-
-                    session["token"] = token
-                    session["username"] = login_username.value.strip()
-                    session["is_admin"] = is_admin
-                    session["role"] = "admin" if is_admin else "member"
-                    session["labels"] = home_labels(data, session["username"], is_admin)
                     login_password.value = ""
-                    show_home()
+                    start_session(resp.json(), client)
                 else:
                     set_status(
                         f"Login failed ({resp.status_code}):\n{resp.text}",
@@ -437,6 +465,47 @@ def main(page: ft.Page):
             spinner.visible = False
             page.update()
 
+    def handle_reset_password(_e):
+        password = reset_password_new.value or ""
+        reset_password_new.error = (
+            None if len(password) >= 8 else "Must be at least 8 characters"
+        )
+        reset_password_confirm.error = (
+            None if password == reset_password_confirm.value else "Passwords do not match"
+        )
+        if reset_password_new.error or reset_password_confirm.error:
+            set_status("")
+            return
+
+        spinner.visible = True
+        set_status("Saving your new password...")
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.post(
+                    f"{API_BASE}{RESET_PASSWORD_PATH}",
+                    json={"token": reset_token_from_route(page.route), "new_password": password},
+                )
+                if resp.is_success:
+                    reset_password_new.value = reset_password_confirm.value = ""
+                    start_session(resp.json(), client)
+                    # Take the used link out of the address bar.
+                    page.run_task(page.push_route, "/")
+                elif resp.status_code in (400, 422):
+                    set_status(
+                        "This reset link is not valid or has expired. Please ask for a new one.",
+                        ft.Colors.RED_700,
+                    )
+                else:
+                    set_status(
+                        f"Something went wrong ({resp.status_code}). Please try again.",
+                        ft.Colors.RED_700,
+                    )
+        except httpx.HTTPError as exc:
+            set_status(f"Connection error: {exc}", ft.Colors.RED_700)
+        finally:
+            spinner.visible = False
+            page.update()
+
     # --- Views ---
     login_view = ft.Column(
         controls=[
@@ -493,6 +562,31 @@ def main(page: ft.Page):
         ],
         spacing=14,
         visible=True,
+    )
+
+    reset_view = ft.Column(
+        controls=[
+            ft.Divider(),
+            ft.Text("Choose a new password", size=20, weight=ft.FontWeight.W_600),
+            ft.Text(
+                "Enter your new password twice. You will then be signed in.",
+                size=15,
+                color=MUTED,
+            ),
+            reset_password_new,
+            reset_password_confirm,
+            ft.FilledButton(
+                "Save and sign in",
+                height=50,
+                bgcolor=BLUE,
+                color=ft.Colors.WHITE,
+                on_click=handle_reset_password,
+            ),
+            ft.TextButton("Ask for a new link", on_click=show_forgot_password),
+        ],
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        spacing=18,
+        visible=False,
     )
 
     def home_card(icon, title: str, subtitle: ft.Text, on_click) -> ft.Container:
@@ -573,6 +667,7 @@ def main(page: ft.Page):
         controls=[
             app_name,
             auth_section,
+            reset_view,
             home_view,
             members.list_view,
             members.details_view,
@@ -582,8 +677,27 @@ def main(page: ft.Page):
         spacing=14,
     )
     page.add(content)
-    show_login()
+    if reset_token_from_route(page.route) is None:
+        show_login()
+    else:
+        show_reset_password()
 
 
 if __name__ == "__main__":
-    ft.run(main)
+    parser = argparse.ArgumentParser(description="Run the FaithConnect app.")
+    parser.add_argument(
+        "--web",
+        action="store_true",
+        help="open in the browser, which password-reset links need",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="with --web: use 0.0.0.0 to open the app from a phone on the same Wi-Fi",
+    )
+    parser.add_argument("--port", type=int, default=8550, help="with --web")
+    args = parser.parse_args()
+    if args.web:
+        ft.run(main, view=ft.AppView.WEB_BROWSER, host=args.host, port=args.port)
+    else:
+        ft.run(main)
