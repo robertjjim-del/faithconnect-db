@@ -1,14 +1,77 @@
+"""Outbound email delivery helpers for account recovery flows.
+
+What this file is:
+    Thin SMTP transport wrapper responsible for sending password-reset links.
+    It contains no FastAPI route logic, database sessions, or token-generation
+    rules.
+
+Why this file is placed here:
+    Isolates external mail-server side effects (`smtplib`, environment variables,
+    TLS handshakes) so services like `password_reset.py` stay easy to unit test
+    without spinning up a real SMTP server.
+
+How this is used:
+    - Configure `SMTP_HOST`, `SMTP_PORT` (default `587`), `SMTP_USERNAME`,
+      `SMTP_PASSWORD`, and `MAIL_FROM` in `.env` / deployment secrets.
+    - Call `send_password_reset_email(to_email, reset_url)` from the password
+      reset service after creating and hashing the reset token.
+    - In local development with no `SMTP_HOST` set, it logs a dev notice
+      instead of failing; in production, always set `SMTP_HOST` and `MAIL_FROM`.
+"""
+
 import os
 import smtplib
 from email.message import EmailMessage
 
+from app.core.logger import get_logger
+
+# ==============================================================================
+# Logger Setup
+# ==============================================================================
+logger = get_logger(__name__)
+
+
+# ==============================================================================
+# Email Delivery Functions
+# ==============================================================================
+def _parse_smtp_port() -> int:
+    """Resolve and validate `SMTP_PORT` from the environment."""
+    raw_port = (os.getenv("SMTP_PORT") or "587").strip()
+    try:
+        port = int(raw_port)
+    except ValueError as exc:
+        raise ValueError(f"Invalid SMTP_PORT value: {raw_port!r}") from exc
+
+    if not (1 <= port <= 65535):
+        raise ValueError(f"SMTP_PORT out of range: {port}")
+    return port
+
 
 def send_password_reset_email(to_email: str, reset_url: str) -> None:
-    smtp_host = os.getenv("SMTP_HOST")
-    mail_from = os.getenv("MAIL_FROM", "noreply@example.com")
+    """Send a password-reset link to `to_email` via STARTTLS SMTP.
+
+    What it does:
+        Builds a plain-text `EmailMessage` and delivers it over SMTP. Falls back
+        to a local dev log message when `SMTP_HOST` is not configured.
+
+    Usage:
+        send_password_reset_email(
+            to_email="member@example.com",
+            reset_url="https://app.example.com/reset-password?token=...",
+        )
+
+    Maintenance note for graduates:
+        - `starttls()` assumes submission ports such as `587`. If your provider
+          requires implicit TLS on port `465`, switch to `smtplib.SMTP_SSL`.
+        - Avoid logging raw `reset_url` query tokens in production environments
+          where log aggregators are shared.
+    """
+    smtp_host = (os.getenv("SMTP_HOST") or "").strip()
+    mail_from = (os.getenv("MAIL_FROM") or "noreply@example.com").strip()
 
     if not smtp_host:
-        print(f"[DEV EMAIL] To: {to_email} | Reset link: {reset_url}")
+        # Local/dev fallback so password-reset flows can be exercised offline.
+        logger.info("[DEV EMAIL] To: %s | Reset link: %s", to_email, reset_url)
         return
 
     msg = EmailMessage()
@@ -21,12 +84,17 @@ def send_password_reset_email(to_email: str, reset_url: str) -> None:
         "If you did not request this, you can safely ignore this email."
     )
 
-    port = int(os.getenv("SMTP_PORT", "587"))
+    port = _parse_smtp_port()
     username = os.getenv("SMTP_USERNAME")
     password = os.getenv("SMTP_PASSWORD")
 
+    # Open, upgrade to TLS, authenticate if credentials are provided, and send.
     with smtplib.SMTP(smtp_host, port, timeout=15) as server:
+        server.ehlo()
         server.starttls()
+        server.ehlo()
         if username and password:
             server.login(username, password)
         server.send_message(msg)
+
+    logger.info("Password reset email dispatched to %s", to_email)

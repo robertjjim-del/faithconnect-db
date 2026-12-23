@@ -1,3 +1,24 @@
+"""Pydantic request/response schemas for authentication and password recovery.
+
+What this file is:
+    API contract definitions (wire schemas) for the password-reset endpoints.
+    These validate incoming JSON payloads and shape outgoing responses/OpenAPI
+    docs—they are NOT SQLAlchemy ORM models and do not map to database tables.
+
+Why this file is placed here:
+    Keeps HTTP/validation contracts separated from PostgreSQL table models
+    (which live in `app/models/`), while avoiding circular imports if routers,
+    services, or tests share these shapes. If `app/api/auth.py` stays small and
+    nothing else imports these classes, keeping them co-located in `auth.py` is
+    also acceptable—just avoid duplicating them in both places.
+
+How this is used:
+    - Import `ForgotPasswordRequest` and `MessageResponse` in `POST /forgot-password`.
+    - Import `ResetPasswordRequest` and `MessageResponse` in `POST /reset-password`.
+    - Update field constraints here (for example, password length rules) so
+      validation and generated API docs stay in sync.
+"""
+
 from pydantic import BaseModel, Field
 
 
