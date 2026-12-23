@@ -1383,6 +1383,60 @@ ALTER TABLE public.city_lookup ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.country_lookup ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: individual_compliance; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.individual_compliance ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: party; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: party_religiousprofile; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_religiousprofile ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: partycontacttype; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partycontacttype ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: partymode_of_contact; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partymode_of_contact ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: partyrelationship; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partyrelationship ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: partyroleassignment; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partyroleassignment ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: partyservice; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partyservice ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: partyserviceschedule; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partyserviceschedule ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: password_reset_tokens; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -1495,6 +1549,12 @@ ALTER TABLE public.user_tenants ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.userapp ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: userpartymapping; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.userpartymapping ENABLE ROW LEVEL SECURITY;
 
 --
 -- PostgreSQL database dump complete
