@@ -2,10 +2,10 @@
 -- PostgreSQL database dump
 --
 
-\restrict NfoqjqWwcraYeaF2DrbteGzcv5esNNuii1yXlVaSYScj8upTptXLjWkXd04RrcK
 
--- Dumped from database version 17.6
--- Dumped by pg_dump version 17.12
+-- Structure of the live FaithConnect `public` schema (PostgreSQL 17.6), read
+-- from the system catalogs on 2026-12-23. Contains no table data.
+-- Laid out like: pg_dump --schema-only --schema=public --no-owner --no-privileges
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -336,6 +336,40 @@ COMMENT ON TABLE public.partyserviceschedule IS 'Schedule entries mapping a part
 
 
 --
+-- Name: password_reset_tokens; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.password_reset_tokens (
+    token_id bigint NOT NULL,
+    userid uuid NOT NULL,
+    token_hash character varying(128) NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    used_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    requested_ip character varying(64)
+);
+
+
+--
+-- Name: password_reset_tokens_token_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.password_reset_tokens_token_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: password_reset_tokens_token_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.password_reset_tokens_token_id_seq OWNED BY public.password_reset_tokens.token_id;
+
+
+--
 -- Name: pincode_lookup; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -603,7 +637,35 @@ COMMENT ON TABLE public.state_lookup IS 'Reference lookup of states or regions m
 CREATE TABLE public.tenant (
     tenantid uuid DEFAULT gen_random_uuid() NOT NULL,
     tenantname character varying(255) NOT NULL,
-    createddate timestamp without time zone DEFAULT now()
+    createddate timestamp without time zone DEFAULT now(),
+    slug text,
+    logo_url text,
+    statusid integer DEFAULT 1 NOT NULL
+);
+
+
+--
+-- Name: COLUMN tenant.slug; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.tenant.slug IS 'slug';
+
+
+--
+-- Name: COLUMN tenant.logo_url; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.tenant.logo_url IS 'logo_url';
+
+
+--
+-- Name: user_tenants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.user_tenants (
+    userid uuid NOT NULL,
+    tenantid uuid NOT NULL,
+    role_id integer
 );
 
 
@@ -667,6 +729,13 @@ CREATE TABLE public.userpartymapping (
 --
 
 COMMENT ON TABLE public.userpartymapping IS 'Mapping linking system users to parties and access roles.';
+
+
+--
+-- Name: password_reset_tokens token_id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.password_reset_tokens ALTER COLUMN token_id SET DEFAULT nextval('public.password_reset_tokens_token_id_seq'::regclass);
 
 
 --
@@ -779,6 +848,22 @@ ALTER TABLE ONLY public.partyservice
 
 ALTER TABLE ONLY public.partyserviceschedule
     ADD CONSTRAINT partyserviceschedule_pkey PRIMARY KEY (servicescheduleid, serviceid, partyid);
+
+
+--
+-- Name: password_reset_tokens password_reset_tokens_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.password_reset_tokens
+    ADD CONSTRAINT password_reset_tokens_pkey PRIMARY KEY (token_id);
+
+
+--
+-- Name: password_reset_tokens password_reset_tokens_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.password_reset_tokens
+    ADD CONSTRAINT password_reset_tokens_token_hash_key UNIQUE (token_hash);
 
 
 --
@@ -910,6 +995,14 @@ ALTER TABLE ONLY public.tenant
 
 
 --
+-- Name: user_tenants user_tenants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_tenants
+    ADD CONSTRAINT user_tenants_pkey PRIMARY KEY (userid, tenantid);
+
+
+--
 -- Name: userapp userapp_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -923,6 +1016,20 @@ ALTER TABLE ONLY public.userapp
 
 ALTER TABLE ONLY public.userpartymapping
     ADD CONSTRAINT userpartymapping_pkey PRIMARY KEY (userid, partyid);
+
+
+--
+-- Name: ix_reset_tokens_expires_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_reset_tokens_expires_at ON public.password_reset_tokens USING btree (expires_at);
+
+
+--
+-- Name: ix_reset_tokens_userid; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_reset_tokens_userid ON public.password_reset_tokens USING btree (userid);
 
 
 --
@@ -1174,6 +1281,14 @@ ALTER TABLE ONLY public.partyserviceschedule
 
 
 --
+-- Name: password_reset_tokens password_reset_tokens_userid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.password_reset_tokens
+    ADD CONSTRAINT password_reset_tokens_userid_fkey FOREIGN KEY (userid) REFERENCES public.userapp(userid) ON DELETE CASCADE;
+
+
+--
 -- Name: pincode_lookup pincode_lookup_citynamecode_countrycode_statecode_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1195,6 +1310,38 @@ ALTER TABLE ONLY public.pincode_lookup
 
 ALTER TABLE ONLY public.religious_denomination
     ADD CONSTRAINT religious_denomination_religionid_fkey FOREIGN KEY (religionid) REFERENCES public.ref_religion(religionid) ON UPDATE RESTRICT ON DELETE RESTRICT;
+
+
+--
+-- Name: tenant tenant_statusid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant
+    ADD CONSTRAINT tenant_statusid_fkey FOREIGN KEY (statusid) REFERENCES public.ref_status(statusid);
+
+
+--
+-- Name: user_tenants user_tenants_role_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_tenants
+    ADD CONSTRAINT user_tenants_role_id_fkey FOREIGN KEY (role_id) REFERENCES public.ref_role(roleid);
+
+
+--
+-- Name: user_tenants user_tenants_tenantid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_tenants
+    ADD CONSTRAINT user_tenants_tenantid_fkey FOREIGN KEY (tenantid) REFERENCES public.tenant(tenantid) ON DELETE CASCADE;
+
+
+--
+-- Name: user_tenants user_tenants_userid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_tenants
+    ADD CONSTRAINT user_tenants_userid_fkey FOREIGN KEY (userid) REFERENCES public.userapp(userid) ON DELETE CASCADE;
 
 
 --
@@ -1234,6 +1381,66 @@ ALTER TABLE public.city_lookup ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.country_lookup ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: individual_compliance; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.individual_compliance ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: party; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: party_religiousprofile; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_religiousprofile ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: partycontacttype; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partycontacttype ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: partymode_of_contact; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partymode_of_contact ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: partyrelationship; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partyrelationship ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: partyroleassignment; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partyroleassignment ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: partyservice; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partyservice ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: partyserviceschedule; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partyserviceschedule ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: password_reset_tokens; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.password_reset_tokens ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: pincode_lookup; Type: ROW SECURITY; Schema: public; Owner: -
@@ -1326,14 +1533,30 @@ ALTER TABLE public.religious_denomination ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.state_lookup ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: tenant; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tenant ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: user_tenants; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.user_tenants ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: userapp; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE public.userapp ENABLE ROW LEVEL SECURITY;
 
 --
--- PostgreSQL database dump complete
+-- Name: userpartymapping; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
-\unrestrict NfoqjqWwcraYeaF2DrbteGzcv5esNNuii1yXlVaSYScj8upTptXLjWkXd04RrcK
+ALTER TABLE public.userpartymapping ENABLE ROW LEVEL SECURITY;
+
+--
+-- PostgreSQL database dump complete
+--
 
