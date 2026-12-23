@@ -1,0 +1,16 @@
+# Backend (FastAPI) packages. Install with: pip install -r requirements.txt
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+# 2.0.x uses psycopg2 for plain postgresql:// URLs; 2.1 switches to psycopg 3.
+SQLAlchemy>=2.0.30,<2.1
+psycopg2-binary>=2.9.9,<3
+python-dotenv>=1.0,<2
+# Login tokens (app/core/security.py)
+python-jose[cryptography]>=3.4,<4
+# Invite links (app/api/tenants.py)
+PyJWT>=2.8,<3
+# Password hashing. passlib 1.7.4 needs bcrypt older than 4.1, so change these two together.
+passlib==1.7.4
+bcrypt==4.0.1
+# Needed by pydantic's EmailStr
+email-validator>=2.1,<3
