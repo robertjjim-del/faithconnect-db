@@ -22,6 +22,19 @@ How this is used:
 from pydantic import BaseModel, Field
 
 
+class RegisterRequest(BaseModel):
+    """Input payload for creating a new member account.
+
+    Used by POST /register and `app/create_admin.py`. `username` is typically
+    the member's email address.
+    """
+
+    username: str = Field(..., min_length=3, max_length=255)
+    password: str = Field(..., min_length=8, max_length=128)
+    firstname: str = Field(..., min_length=1, max_length=100)
+    lastname: str = Field(..., min_length=1, max_length=100)
+
+
 class ForgotPasswordRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=255)
 

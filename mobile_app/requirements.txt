@@ -1,0 +1,3 @@
+# Flet client packages. Install with: pip install -r mobile_app/requirements.txt
+flet>=0.80,<1
+httpx>=0.27,<1

@@ -122,7 +122,7 @@ def create_token(data: dict, expires_delta: timedelta | None = None) -> str:
         and signs with `SECRET_KEY`.
 
     Usage:
-        Called by `issue_login_token` in `app/api/auth.py`. For separate
+        Called by `AuthService.login`. For separate
         signed invite links, consider using a dedicated `INVITE_SIGNING_SECRET`
         and a distinct `purpose` claim so invite tokens cannot be reused as auth
         Bearer tokens.

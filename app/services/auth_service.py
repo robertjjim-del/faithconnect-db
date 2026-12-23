@@ -14,11 +14,16 @@ from app.core.logger import get_logger
 from app.core.security import create_token, hash_password, verify_password
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
+from app.services.roles import get_user_tenant_role
 
 # ==============================================================================
 # Module Logger
 # ==============================================================================
 logger = get_logger("app.services.auth")
+
+
+class AccountDisabledError(Exception):
+    """The username and password are right, but the account is not active."""
 
 
 # ==============================================================================
@@ -39,10 +44,8 @@ class AuthService:
     Maintenance note for graduates:
         - Keep HTTP status codes out of this service; raise domain errors like
           `ValueError` so `app/api/auth.py` controls the HTTP response.
-        - `login()` currently signs `userid` and `username`. If protected
-          endpoints (like `require_admin`) need `tid` and `role` inside the
-          Bearer token, enrich the JWT payload using your membership/role lookup
-          (consistent with `issue_login_token` in `app/api/auth.py`).
+        - `login()` returns only the fields the app needs. Never return the
+          `User` object itself, because it carries the password hash.
     """
 
     def __init__(self, db: Session) -> None:
@@ -81,7 +84,7 @@ class AuthService:
         return self.repo.create(user)
 
     def login(self, username: str, password: str) -> dict | None:
-        """Verify credentials and return the authenticated user plus Bearer token.
+        """Verify credentials and return the user's details, role and Bearer token.
 
         What it does:
             Looks up the user by normalized username, verifies the bcrypt hash,
@@ -89,7 +92,8 @@ class AuthService:
 
         Usage:
             Called by `POST /login` in `app/api/auth.py`. Returns `None` on
-            invalid credentials so the router can return HTTP 401.
+            invalid credentials so the router can return HTTP 401, and raises
+            `AccountDisabledError` if the account is not active.
         """
         normalized_username = (username or "").strip().lower()
         user = self.repo.get_by_username(normalized_username)
@@ -100,17 +104,40 @@ class AuthService:
         if not verify_password(password, user.password):
             return None
 
+        # Checked after the password, so strangers cannot find out which accounts
+        # are disabled.
+        if not user.is_active:
+            logger.warning("Login refused for inactive userid=%s", user.userid)
+            raise AccountDisabledError
+
         user.lastlogindate = datetime.now(timezone.utc)
         self.db.commit()
         self.db.refresh(user)
 
+        user_id = str(user.userid)
+        membership = get_user_tenant_role(self.db, user_id=user_id)
         token = create_token(
             {
-                "sub": str(user.userid),
-                "userid": str(user.userid),
+                "sub": user_id,
+                "userid": user_id,
                 "username": user.username,
+                "tid": membership["tenant_id"],
+                "role": membership["role"],
+                "role_name": membership["role_name"],
             }
         )
 
         logger.info("User logged in userid=%s", user.userid)
-        return {"user": user, "token": token}
+        return {
+            "user": {
+                "userid": user_id,
+                "username": user.username,
+                "firstname": user.firstname,
+                "lastname": user.lastname,
+            },
+            "tenant_id": membership["tenant_id"],
+            "role": membership["role"],
+            "role_name": membership["role_name"],
+            "token": token,
+            "token_type": "bearer",
+        }
