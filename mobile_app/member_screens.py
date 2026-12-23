@@ -166,7 +166,12 @@ class MemberScreens:
 
     def _draw_list(self):
         found = find_members(self.members, self.search.value or "", self.filter_name)
-        self.filter_row.controls = [self._filter_button(name) for name in FILTERS]
+        self.filter_row.controls = [
+            self._filter_button(name)
+            for name in FILTERS
+            # New members get the Member role, so "No role" is only for older accounts.
+            if name != "No role" or name == self.filter_name or any(map(FILTERS[name], self.members))
+        ]
         noun = "member" if len(found) == 1 else "members"
         self.count_text.value = f"{len(found)} {noun}, A to Z by surname"
         self.rows.controls = [self._row(m) for m in found] or [self._no_match()]
@@ -304,7 +309,8 @@ class MemberScreens:
         picker = ft.Dropdown(
             label="Role",
             value=str(self.current["role_id"] or ""),
-            options=[ft.DropdownOption(key="", text=NO_ROLE)]
+            # "No role" can be left, but not chosen: an ordinary member is a Member.
+            options=([] if self.current["role_id"] else [ft.DropdownOption(key="", text=NO_ROLE)])
             + [ft.DropdownOption(key=str(r["role_id"]), text=r["role_name"]) for r in self.roles],
             border_color="#8D9BB3",
             border_radius=8,

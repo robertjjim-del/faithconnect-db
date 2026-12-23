@@ -43,7 +43,7 @@ CREATE TABLE user_tenants (
     PRIMARY KEY (userid, tenantid)
 );
 INSERT INTO ref_status VALUES (1, 'Active');
-INSERT INTO ref_role VALUES (1, 'Pastor'), (26, 'Platform Admin');
+INSERT INTO ref_role VALUES (1, 'Pastor'), (26, 'Platform Admin'), (27, 'Member');
 """
 TABLES = "user_tenants, userapp, tenant, ref_role, ref_status"
 
@@ -161,11 +161,21 @@ def test_new_users_join_only_the_church_of_their_admin(client, db):
     assert (created.status_code, created.json()["tenant_name"]) == (201, "Grace")
     assert register(client, second, "b@x.org").json()["tenant_name"] == "Hope"
 
-    assert memberships(db, "a@x.org") == [(TENANT_ID, None)]
-    assert memberships(db, "b@x.org") == [(second_id, None)]
+    assert memberships(db, "a@x.org") == [(TENANT_ID, 27)]
+    assert memberships(db, "b@x.org") == [(second_id, 27)]
     data = login(client, "b@x.org").json()
     assert (data["tenant_name"], data["role"]) == ("Hope", "member")
+    assert data["role_name"] == "Member"
     assert register(client, data["token"], "c@x.org").status_code == 403
+
+
+def test_register_works_without_a_member_role(client, db):
+    db.execute(text("DELETE FROM ref_role WHERE rolename = 'Member'"))
+    db.commit()
+    add_user(db, "admin@x.org", role_id=26)
+    assert register(client, login(client, "admin@x.org").json()["token"]).status_code == 201
+    assert memberships(db, "new@x.org") == [(TENANT_ID, None)]
+    assert login(client, "new@x.org").json()["role"] == "member"
 
 
 def test_admin_cannot_register_into_a_church_they_do_not_belong_to(client, db):

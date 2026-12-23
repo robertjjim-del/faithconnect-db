@@ -28,6 +28,9 @@ from sqlalchemy import text
 # Case-insensitive role labels treated as elevated administrative access.
 ADMIN_ROLE_NAMES = {"platform admin", "admin", "superadmin", "owner"}
 
+# The `ref_role` entry given to every newly registered user.
+MEMBER_ROLE_NAME = "Member"
+
 
 def normalize_role(role_name: str | None) -> str:
     """Normalize a raw database role label into a canonical role string.

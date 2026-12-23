@@ -92,6 +92,7 @@ def test_only_admins_get_in(client, church, method, path):
 def test_roles_mark_which_ones_give_admin_access(client, church):
     roles = client.get("/admin/roles", headers=church["headers"]).json()
     assert [(r["role_name"], r["is_admin"]) for r in roles] == [
+        ("Member", False),
         ("Pastor", False),
         ("Platform Admin", True),
     ]

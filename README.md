@@ -170,6 +170,8 @@ Only a logged-in admin can create accounts through `POST /register`. Each new ac
 python -m app.create_admin --username you@example.com
 ```
 
+New accounts get the "Member" role, which gives no admin access.
+
 In the app, admins can list the members of their own church, change a member's role, and deactivate or reactivate an account. The routes are in `app/api/members.py`. An admin cannot change their own role or status, and cannot deactivate someone who also belongs to another church, because the account status is shared by all of a person's churches.
 
 ## Password Reset
