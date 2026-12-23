@@ -1,4 +1,3 @@
-import sys
 import flet as ft
 import httpx
 
@@ -45,14 +44,12 @@ def main(page: ft.Page):
     page.window.width = 400
     page.window.height = 780
 
-    admin_mode = "--admin" in sys.argv
-
     # Simple in-memory session state
     session = {
         "token": None,
-        "username": "admin-launch" if admin_mode else None,
-        "role": "admin" if admin_mode else "member",
-        "is_admin": admin_mode,
+        "username": None,
+        "role": "member",
+        "is_admin": False,
     }
 
     status_text = ft.Text("", selectable=True)
@@ -363,7 +360,7 @@ def main(page: ft.Page):
             ft.TextButton("Forgot Password", on_click=show_forgot_password),
         ],
         spacing=12,
-        visible=not admin_mode,
+        visible=True,
     )
 
     forgot_view = ft.Column(
@@ -396,7 +393,7 @@ def main(page: ft.Page):
             forgot_view,
         ],
         spacing=14,
-        visible=not admin_mode,
+        visible=True,
     )
 
     admin_register_btn = ft.Button(
@@ -464,7 +461,7 @@ def main(page: ft.Page):
             ),
         ],
         spacing=12,
-        visible=admin_mode,
+        visible=False,
     )
 
     page.add(
@@ -480,9 +477,6 @@ def main(page: ft.Page):
             spacing=14,
         )
     )
-
-    if admin_mode:
-        show_admin_register()
 
 
 if __name__ == "__main__":

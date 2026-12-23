@@ -8,10 +8,9 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_user
+from app.api.deps import require_admin
 from app.db.session import get_db
 from app.models.tenant import Tenant
-from app.services.roles import get_user_tenant_role, normalize_role
 
 # ==============================================================================
 # Router Setup
@@ -56,42 +55,6 @@ class InviteLinkResponse(BaseModel):
 # ==============================================================================
 # Authorization & Data Lookup Helpers
 # ==============================================================================
-def require_admin(
-    db: Session = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
-) -> dict:
-    """FastAPI dependency that enforces tenant-admin access on protected routes.
-
-    What it does:
-        Reads the normalized role from the authenticated user context. If the
-        JWT/token role is not already `admin`, it checks the `user_tenants`
-        membership table via `get_user_tenant_role` for the active `tenant_id`.
-
-    Usage:
-        Add `admin_user: dict = Depends(require_admin)` to any admin-only
-        endpoint. Raises HTTP 403 if the caller is not an admin.
-    """
-    role = normalize_role(current_user.get("role") or current_user.get("role_name"))
-    tenant_id = current_user.get("tenant_id")
-
-    if role != "admin":
-        membership = get_user_tenant_role(
-            db,
-            user_id=current_user["user_id"],
-            tenant_id=tenant_id,
-        )
-        role = membership["role"]
-        tenant_id = membership["tenant_id"]
-
-    if role != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin access required",
-        )
-
-    return {**current_user, "role": role, "tenant_id": tenant_id}
-
-
 def _get_tenant_record(db: Session, tenant_id: str) -> Tenant:
     """Load authoritative tenant metadata from PostgreSQL for invite signing.
 

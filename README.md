@@ -142,6 +142,14 @@ erDiagram
 
 ---
 
+## Admin Accounts
+
+Only a logged-in admin can create accounts through `POST /register`. An admin is a user whose row in `user_tenants` has the "Platform Admin" role. To create the first admin of a new database, or to make an existing account an admin, run this from the project root on a computer that has the `.env` file:
+
+```
+python -m app.create_admin --username you@example.com
+```
+
 ## Schema Maintenance Notes
 
 - Full SQL DDL lives in `schema.sql` (exported via `pg_dump` with `--schema-only --schema=public --no-owner --no-privileges`).

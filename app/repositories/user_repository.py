@@ -5,6 +5,8 @@ Created on Wed May 20 21:53:57 2026
 @author: jsharon
 """
 
+import uuid
+
 from sqlalchemy.orm import Session
 
 from app.models.user import User
@@ -39,6 +41,10 @@ class UserRepository:
         """Fetch a user by normalized username/email, or `None` if not found."""
         normalized = (username or "").strip().lower()
         return self.db.query(User).filter(User.username == normalized).first()
+
+    def get_by_id(self, user_id: uuid.UUID | str) -> User | None:
+        """Fetch a user by primary key, or `None` if not found."""
+        return self.db.get(User, uuid.UUID(str(user_id)))
 
     def create(self, user: User) -> User:
         """Persist a new `User` ORM instance and refresh DB-generated fields."""

@@ -9,15 +9,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.deps import require_admin
 from app.core.logger import get_logger
-from app.core.security import create_token, hash_password
+from app.core.security import hash_password
 from app.db.session import get_db
-from app.services.auth_service import AuthService
+from app.schemas.auth import RegisterRequest
+from app.services.auth_service import AccountDisabledError, AuthService
 from app.services.password_reset import (
     confirm_password_reset,
     request_password_reset,
 )
-from app.services.roles import get_user_tenant_role
 
 # ==============================================================================
 # Router & Logger Setup
@@ -31,20 +32,6 @@ logger = get_logger("app.api.auth")
 # ==============================================================================
 # Request / Response Schemas (Pydantic Contracts)
 # ==============================================================================
-class RegisterRequest(BaseModel):
-    """Input payload for creating a new member account.
-
-    Usage:
-        Sent as JSON body to POST /register. In our onboarding flow, `username`
-        is typically the member's email address.
-    """
-
-    username: str = Field(..., min_length=3, max_length=255)
-    password: str = Field(..., min_length=8, max_length=128)
-    firstname: str = Field(..., min_length=1, max_length=100)
-    lastname: str = Field(..., min_length=1, max_length=100)
-
-
 class LoginRequest(BaseModel):
     """Credentials payload for signing in.
 
@@ -88,8 +75,12 @@ class MessageResponse(BaseModel):
 # Registration & Login Endpoints
 # ==============================================================================
 @router.post("/register", status_code=status.HTTP_201_CREATED)
-def register(request: RegisterRequest, db: Session = Depends(get_db)):
-    """Register a new user account via AuthService.
+def register(
+    request: RegisterRequest,
+    admin_user: dict = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Register a new user account via AuthService. Admins only.
 
     What it does:
         Delegates user creation (hashing, duplicate checks, persistence) to
@@ -97,9 +88,15 @@ def register(request: RegisterRequest, db: Session = Depends(get_db)):
 
     Usage:
         POST /register
+        Header: Authorization: Bearer <admin token from /login>
         Body: {"username": "...", "password": "...", "firstname": "...", "lastname": "..."}
+        To create the first admin, run `python -m app.create_admin`.
     """
-    logger.info("Register endpoint called for username=%s", request.username)
+    logger.info(
+        "Register endpoint called for username=%s by admin userid=%s",
+        request.username,
+        admin_user["user_id"],
+    )
     service = AuthService(db)
 
     try:
@@ -111,7 +108,7 @@ def register(request: RegisterRequest, db: Session = Depends(get_db)):
                 "username": user.username,
             },
         }
-    except Exception as exc:
+    except ValueError as exc:
         logger.warning("Registration failed for username=%s: %s", request.username, exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -125,25 +122,27 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
 
     What it does:
         Validates credentials via `AuthService.login`. Returns HTTP 401 if the
-        username/password pair is invalid. Defensively strips any accidental
-        `password` field before returning the response.
+        username/password pair is invalid, and HTTP 403 if the account is
+        disabled. The response includes `role` so the app can show admin screens.
 
     Usage:
         POST /login
         Body: {"username": "member@example.com", "password": "temporary-password"}
     """
     service = AuthService(db)
-    result = service.login(request.username, request.password)
+    try:
+        result = service.login(request.username, request.password)
+    except AccountDisabledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account is disabled. Please contact your church admin.",
+        ) from exc
 
     if not result:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
         )
-
-    # Defensive guard: never echo password values back to API clients.
-    if isinstance(result, dict) and "password" in result:
-        result = {k: v for k, v in result.items() if k != "password"}
 
     return result
 
@@ -202,33 +201,3 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
         ) from exc
 
     return MessageResponse(message="Password has been reset. You can now log in.")
-
-
-# ==============================================================================
-# Token Helper
-# ==============================================================================
-def issue_login_token(db: Session, user) -> dict:
-    """Build and sign a Bearer JWT containing the user's tenant and role claims.
-
-    What it does:
-        Looks up the user's tenant membership via `get_user_tenant_role` and
-        encodes a JWT with `sub`, `userid`, `username`, `tid`, `role`, and
-        `role_name` using `app.core.security.create_token`.
-
-    Usage:
-        Called after successful credential verification (e.g., inside
-        AuthService) to produce `{"access_token": "...", "token_type": "bearer"}`.
-    """
-    user_id = str(user.userid)
-    membership = get_user_tenant_role(db, user_id=user_id)
-
-    payload = {
-        "sub": user_id,
-        "userid": user_id,
-        "username": user.email,
-        "tid": membership["tenant_id"],
-        "role": membership["role"],          # "admin" for "Platform Admin"
-        "role_name": membership["role_name"],
-    }
-    token = create_token(payload)
-    return {"access_token": token, "token_type": "bearer"}

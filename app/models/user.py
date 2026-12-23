@@ -49,9 +49,14 @@ class User(Base):
     firstname = Column(String)
     lastname = Column(String)
 
-    # Account lifecycle state (e.g., active/pending/disabled; check DB conventions).
+    # Account lifecycle state. Only "active" accounts can log in (see `is_active`).
     status = Column(String)
 
     # Audit timestamps managed in UTC/timezone-aware PostgreSQL columns.
     createdate = Column(DateTime(timezone=True), server_default=func.now())
     lastlogindate = Column(DateTime(timezone=True), nullable=True)
+
+    @property
+    def is_active(self) -> bool:
+        """True only for "active" accounts; a missing or unknown status is not active."""
+        return (self.status or "").strip().lower() == "active"
