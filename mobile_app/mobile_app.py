@@ -307,8 +307,10 @@ def main(page: ft.Page):
                 )
 
             if resp.is_success:
+                church = resp.json().get("tenant_name")
+                account = f"{username} at {church}" if church else username
                 set_status(
-                    f"Account created for {username}. Share the credentials securely with the member.",
+                    f"Account created for {account}. Share the credentials securely with the member.",
                     ft.Colors.GREEN_700,
                 )
                 reg_username.value = ""

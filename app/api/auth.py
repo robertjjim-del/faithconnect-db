@@ -84,7 +84,9 @@ def register(
 
     What it does:
         Delegates user creation (hashing, duplicate checks, persistence) to
-        `AuthService.register` and returns only safe public identifiers.
+        `AuthService.register` and returns only safe public identifiers. The new
+        user joins the admin's own church as an ordinary member. The church comes
+        from the admin's membership in the database, never from the request.
 
     Usage:
         POST /register
@@ -100,13 +102,15 @@ def register(
     service = AuthService(db)
 
     try:
-        user = service.register(request)
+        user = service.register(request, tenant_id=admin_user["tenant_id"])
         return {
             "message": "Register Success",
             "user": {
                 "userid": user.userid,
                 "username": user.username,
             },
+            "tenant_id": admin_user["tenant_id"],
+            "tenant_name": admin_user["tenant_name"],
         }
     except ValueError as exc:
         logger.warning("Registration failed for username=%s: %s", request.username, exc)
