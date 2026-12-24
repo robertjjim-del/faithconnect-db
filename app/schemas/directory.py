@@ -1,0 +1,80 @@
+"""Request/response schemas for the family directory (`app/api/directory.py`)."""
+
+import re
+import uuid
+from datetime import date
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, EmailStr, Field, StringConstraints
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+# No spaces, such as "LON|UK|LND". It names one row of `city_lookup`.
+CityKey = Annotated[str, StringConstraints(pattern=r"^[^|]+\|[^|]+\|[^|]+$")]
+
+
+def _phone(value: str) -> str:
+    value = " ".join(value.split())
+    if not re.fullmatch(r"\+?[0-9 ()-]{7,20}", value):
+        raise ValueError("not a phone number")
+    return value
+
+
+def _postcode(value: str) -> str:
+    value = " ".join(value.upper().split())
+    if not re.fullmatch(r"[A-Z0-9 ]{3,10}", value):
+        raise ValueError("not a postcode")
+    return value
+
+
+class Address(BaseModel):
+    line: Text
+    city: CityKey
+    postcode: Annotated[str, AfterValidator(_postcode)]
+
+
+class Details(BaseModel):
+    """What is stored about a person, and which of it members may see."""
+
+    mobile: Annotated[str, AfterValidator(_phone)] | None = None
+    email: EmailStr | None = None
+    address: Address | None = None
+    is_listed: bool = False
+    show_mobile: bool = False
+    show_email: bool = False
+    show_address: bool = False
+
+
+class ChildChoice(BaseModel):
+    party_id: int
+    is_listed: bool
+
+
+class ListingUpdate(Details):
+    """A member's own choices, and their choices for their children under 18."""
+
+    # Needed once, before an account can be listed.
+    is_adult: bool = False
+    children: list[ChildChoice] = []
+
+
+class FamilyMemberDetails(Details):
+    """Someone without an app login, as an admin enters them."""
+
+    first_name: Text
+    last_name: Text
+    is_under_18: bool = False
+    # Who agreed is worked out: the person, or a parent for a child.
+    how_agreed: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+    agreed_date: date | None = None
+
+
+class NewFamilyMember(FamilyMemberDetails):
+    relationship: Literal["husband", "wife", "child"]
+
+
+class LinkedFamilyMember(BaseModel):
+    """Someone who has an app login already. They make their own choices."""
+
+    relationship: Literal["husband", "wife", "child"]
+    user_id: uuid.UUID
+    is_under_18: bool = Field(False, description="Only for a child")

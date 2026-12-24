@@ -11,9 +11,16 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin
 from app.core.logger import get_logger
+from app.core.rate_limit import (
+    login_by_address,
+    login_by_user,
+    reset_email_by_address,
+    reset_email_by_user,
+)
 from app.db.session import get_db
 from app.schemas.auth import RegisterRequest
 from app.services.auth_service import AccountDisabledError, AuthService
+from app.services.email import can_send_email
 from app.services.password_reset import (
     confirm_password_reset,
     request_password_reset,
@@ -26,6 +33,10 @@ from app.services.password_reset import (
 # Tagged as "auth" so Swagger (/docs) groups them clearly away from tenant routes.
 router = APIRouter(tags=["auth"])
 logger = get_logger("app.api.auth")
+
+
+def _client_address(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
 
 # ==============================================================================
@@ -124,22 +135,32 @@ def register(
 
 
 @router.post("/login")
-def login(request: LoginRequest, db: Session = Depends(get_db)):
+def login(
+    payload: LoginRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
     """Authenticate a user and return a session token/login payload.
 
     What it does:
         Validates credentials via `AuthService.login`. Returns HTTP 401 if the
-        username/password pair is invalid, and HTTP 403 if the account is
-        disabled. The response includes `role` so the app can show admin screens,
+        username/password pair is invalid, HTTP 403 if the account is disabled,
+        and HTTP 429 after too many wrong passwords. The response includes `role` so the app can show admin screens,
         and the church, person and role names shown on the home screen.
 
     Usage:
         POST /login
         Body: {"username": "member@example.com", "password": "temporary-password"}
     """
+    username = payload.username.strip().lower()
+    address = _client_address(request)
+    # Counted before the check, so that many tries at once cannot slip through.
+    login_by_address.add(address)
+    login_by_user.add(username)
+
     service = AuthService(db)
     try:
-        result = service.login(request.username, request.password)
+        result = service.login(username, payload.password)
     except AccountDisabledError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -149,9 +170,11 @@ def login(request: LoginRequest, db: Session = Depends(get_db)):
     if not result:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials",
+            detail="Wrong username or password.",
         )
 
+    login_by_address.take_back(address)
+    login_by_user.clear(username)
     return result
 
 
@@ -168,19 +191,28 @@ def forgot_password(
     """Initiate a password-reset email for the requested account.
 
     What it does:
-        Captures the caller's IP for audit/rate-limiting context and delegates
-        token generation + SMTP delivery to `request_password_reset`.
+        Limits how often this can be asked, then delegates token generation +
+        SMTP delivery to `request_password_reset`. The limit counts accounts
+        that do not exist too, so it does not reveal which ones do.
 
     Usage:
         POST /forgot-password
         Body: {"username": "member@example.com"}
     """
-    client_ip = request.client.host if request.client else None
+    if not can_send_email():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Password reset emails are not switched on yet. Please contact your church admin.",
+        )
+
+    address = _client_address(request)
+    reset_email_by_address.add(address)
+    reset_email_by_user.add(payload.username.strip().lower())
     message = request_password_reset(
         db=db,
         username=payload.username,
         send_later=background_tasks.add_task,
-        requested_ip=client_ip,
+        requested_ip=address,
     )
     return MessageResponse(message=message)
 
@@ -210,4 +242,6 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
             detail=str(exc),
         ) from exc
 
+    # Someone locked out by wrong passwords can sign in again with the new one.
+    login_by_user.clear(user.username)
     return AuthService(db).start_session(user)

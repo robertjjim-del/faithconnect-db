@@ -174,3 +174,14 @@ def test_port_465_uses_tls_from_the_start(client, db, mail, monkeypatch):  # noq
     forgot(client)
     assert mail.calls == ["connect smtp.test:465", "login"]
     assert len(mail.sent) == 1
+
+
+def test_hosted_without_a_mail_server_says_so(client, db, monkeypatch):  # noqa: F811
+    add_user(db, "member@x.org")
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    for name in ("member@x.org", "nobody@x.org"):
+        response = forgot(client, name)
+        assert response.status_code == 503
+        assert "not switched on" in response.json()["detail"]
+    assert db.execute(text("SELECT count(*) FROM password_reset_tokens")).scalar() == 0

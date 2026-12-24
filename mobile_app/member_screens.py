@@ -89,10 +89,12 @@ def status_chip(member: dict) -> ft.Control:
 
 
 class MemberScreens:
-    def __init__(self, page: ft.Page, call_api, on_open_member):
+    def __init__(self, page: ft.Page, call_api, in_background, on_open_member, on_open_family):
         self.page = page
         self.call_api = call_api
+        self.in_background = in_background
         self.on_open_member = on_open_member
+        self.on_open_family = on_open_family
         self.members: list[dict] = []
         self.roles: list[dict] = []
         self.current: dict | None = None
@@ -224,7 +226,7 @@ class MemberScreens:
             padding=ft.Padding.only(left=16, right=10, top=11, bottom=11),
             border=ft.Border.only(bottom=ft.BorderSide(1, LINE)),
             ink=True,
-            on_click=lambda _e: self.open(member),
+            on_click=self.in_background(lambda _e: self.open(member)),
         )
 
     def _no_match(self) -> ft.Control:
@@ -287,6 +289,14 @@ class MemberScreens:
             ]
         else:
             controls += [self._role_picker(), self._status_button()]
+        controls.append(
+            ft.OutlinedButton(
+                "Family and directory",
+                icon=ft.Icons.PEOPLE_OUTLINE,
+                height=48,
+                on_click=self.in_background(self.on_open_family),
+            )
+        )
         self.details_view.controls = controls
 
     def _detail(self, label: str, value: str) -> ft.Control:
@@ -353,7 +363,7 @@ class MemberScreens:
                 {"role_id": role_id},
             )
         else:
-            self._save({"role_id": role_id})
+            self.in_background(self._save)({"role_id": role_id})
 
     def _status_clicked(self, _e):
         if self.current["is_active"]:
@@ -364,7 +374,7 @@ class MemberScreens:
                 {"status": "inactive"},
             )
         else:
-            self._save({"status": "active"})
+            self.in_background(self._save)({"status": "active"})
 
     def _confirm(self, title: str, message: str, action: str, change: dict):
         def cancel(_e):
@@ -375,7 +385,7 @@ class MemberScreens:
 
         def proceed(_e):
             self.page.pop_dialog()
-            self._save(change)
+            self.in_background(self._save)(change)
 
         self.page.show_dialog(
             ft.AlertDialog(
