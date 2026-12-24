@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 import flet as ft
 import httpx
 
+from directory_screens import DirectoryScreens
 from member_screens import BLUE, INK, MUTED, NAVY, MemberScreens, summary
 
 # On Windows desktop / local preview use http://127.0.0.1:8000
@@ -206,7 +207,7 @@ def main(page: ft.Page):
         floating button. Use `scroll=False` for a screen that scrolls by itself.
         """
         for screen in (auth_section, reset_view, home_view, admin_register_view,
-                       members.list_view, members.details_view):
+                       members.list_view, members.details_view, *directory.views):
             screen.visible = screen is view
         app_name.visible = title is None
         page.appbar = ft.AppBar(
@@ -276,6 +277,27 @@ def main(page: ft.Page):
     def show_member_details():
         show_screen(members.details_view, "Member details", on_back=show_members)
 
+    def show_directory(_e=None):
+        show_screen(directory.search_view, "Church directory", on_back=show_home, scroll=False)
+        if directory.load():
+            page.update()
+
+    def show_family():
+        show_screen(directory.family_view, directory.family_title, on_back=show_directory)
+
+    def show_my_listing(_e=None):
+        if directory.load_listing():
+            show_screen(directory.listing_view, "My directory listing", on_back=show_home)
+
+    def show_admin_family(_e=None):
+        if directory.load_admin_family(members.current):
+            show_screen(
+                directory.admin_family_view, "Family", on_back=lambda _e: show_member_details()
+            )
+
+    def show_family_form(title: str):
+        show_screen(directory.form_view, title, on_back=show_admin_family)
+
     def show_admin_register(_e=None, on_back=None):
         if not session["is_admin"]:
             show_home()
@@ -311,7 +333,13 @@ def main(page: ft.Page):
         return None
 
     members = MemberScreens(
-        page, call_api, in_background, on_open_member=show_member_details
+        page, call_api, in_background,
+        on_open_member=show_member_details, on_open_family=show_admin_family,
+    )
+    directory = DirectoryScreens(
+        page, call_api, in_background,
+        on_open_family=show_family, on_open_form=show_family_form,
+        on_form_closed=show_admin_family,
     )
 
     def handle_logout(_e):
@@ -321,6 +349,7 @@ def main(page: ft.Page):
         session["is_admin"] = False
         session["labels"] = {"welcome": "", "person": ""}
         members.clear()
+        directory.clear()
         login_password.value = ""
         reg_username.value = ""
         reg_password.value = ""
@@ -661,6 +690,18 @@ def main(page: ft.Page):
             welcome_church_text,
             welcome_user_text,
             ft.Container(height=8),
+            home_card(
+                ft.Icons.IMPORT_CONTACTS,
+                "Church directory",
+                ft.Text("Find a member or family", size=14, color=MUTED),
+                in_background(show_directory),
+            ),
+            home_card(
+                ft.Icons.LOCK_OUTLINE,
+                "My directory listing",
+                ft.Text("Choose what others can see", size=14, color=MUTED),
+                in_background(show_my_listing),
+            ),
             members_card,
             admin_register_card,
             ft.Container(height=8),
@@ -706,6 +747,7 @@ def main(page: ft.Page):
             home_view,
             members.list_view,
             members.details_view,
+            *directory.views,
             admin_register_view,
             status_box,
         ],

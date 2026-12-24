@@ -22,7 +22,7 @@ The `public` schema contains **34 tables** grouped into five functional domains:
 4. **Compliance & Safeguarding Tracking (`partyroleassignment` -> `individual_compliance`)** — Track vetting checks (`DBS`, `Safeguarding Training`, `Right to Work`) per role assignment with `issuedate`, `expirydate`, `issuingauthority`, `checkleveld`, and `statusid`.
 5. **Service Scheduling & Volunteer Rota (`partyservice` -> `partyserviceschedule` -> `activitiesassignment` -> `activityassignment_individual`)** — Define recurring services, weekly schedules (`ref_dayofweek` + `ref_timeslot`), activity slots (`ref_activitytype`), and individual assignments by `assignmentdate`.
 6. **App Login & Role-Based Permissions (`userapp` -> `userpartymapping` + `ref_role`)** — Map authenticated users (`userapp`) to `party` records with a role. `ref_role` is the only role table.
-7. **Family Directory (`party` -> `partyrelationship` + `party_directorychoice`)** — Each family member has a `party` record (type Individual), with or without a login. "Wife Of" and "Child Of" links read from `child_party` to `parent_party`, with one "Child Of" row per parent. Only people with `islisted` true may be shown. Show an address only when every adult in the family has `showaddress` true, and only the `directoryname` (first name) of anyone with `isunder18` true. Do not list anyone whose `isunder18` is empty.
+7. **Family Directory (`party` -> `partyrelationship` + `party_directorychoice`)** — Each family member has a `party` record (type Individual), with or without a login. "Wife Of" and "Child Of" links read from `child_party` to `parent_party`, with one "Child Of" row per parent. Only people with `islisted` true may be shown. Show an address only when the husband and the wife both have `showaddress` true, and only the `directoryname` (first name) of anyone with `isunder18` true. Do not list anyone whose `isunder18` is empty.
 8. **UI Dropdown & Reference Data Rule** — Drive dropdowns and status badges dynamically from `ref_*` and `*_lookup` tables rather than hardcoding enum values in frontend code.
 
 ---
@@ -172,6 +172,15 @@ python -m app.create_admin --username you@example.com
 New accounts get the "Member" role, which gives no admin access.
 
 In the app, admins can list the members of their own church, change a member's role, and deactivate or reactivate an account. The routes are in `app/api/members.py`. An admin cannot change their own role or status, and cannot deactivate someone who also belongs to another church, because the account status is shared by all of a person's churches.
+
+## Family Directory
+
+Members open **Church directory** to search for people in their own church, and **My directory listing** to choose what others see of them. Admins open a member, then **Family and directory**, to add a husband, wife or child, with or without an app login. The routes are in `app/api/directory.py`, the rules in `app/services/directory.py` and the screens in `mobile_app/directory_screens.py`.
+
+- Nobody is listed until they agree. For someone without a login, the admin records how and when they agreed. Someone with a login chooses for themselves, and an admin can only hide them.
+- Under 18s appear by first name only, on their parents' page, and only if a parent agreed. Their contact details are not stored.
+- A login gets its `party` record the first time its family or listing is saved. A person in two churches has one record in each.
+- Towns come from `city_lookup`. Add a row there to offer another town. Postcodes are added to `pincode_lookup` as they are entered.
 
 ## Password Reset
 
