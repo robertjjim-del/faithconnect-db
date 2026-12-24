@@ -77,24 +77,46 @@ def send_password_reset_email(to_email: str, reset_url: str, ttl_minutes: int) -
         - Avoid logging raw `reset_url` query tokens in production environments
           where log aggregators are shared.
     """
+    _send(
+        to_email,
+        "FaithConnect - Reset Your Password",
+        "We received a request to reset your FaithConnect password.\n\n"
+        f"Choose a new password here:\n{reset_url}\n\n"
+        f"The link works once and expires in {ttl_minutes} minutes.\n\n"
+        "If you did not request this, you can safely ignore this email.",
+        reset_url,
+    )
+
+
+def send_invite_email(to_email: str, link: str, church: str, days: int) -> None:
+    """Tell a new member about their login, with a link to choose a password."""
+    _send(
+        to_email,
+        f"Your FaithConnect login for {' '.join(church.split())}",
+        f"{church} made a FaithConnect login for you.\n\n"
+        f"Choose your password here:\n{link}\n\n"
+        f"The link works once and expires in {days} days. After that, open the app, tap "
+        "Forgot Password and enter this email address to get a new one.\n\n"
+        "You will then check your details, and choose what other members can see.\n\n"
+        "If you did not expect this, please ask your church, or ignore this email.",
+        link,
+    )
+
+
+def _send(to_email: str, subject: str, body: str, link: str) -> None:
     smtp_host = (os.getenv("SMTP_HOST") or "").strip()
     mail_from = (os.getenv("MAIL_FROM") or "noreply@example.com").strip()
 
     if not smtp_host:
         # Local/dev fallback so password-reset flows can be exercised offline.
-        logger.info("[DEV EMAIL] To: %s | Reset link: %s", to_email, reset_url)
+        logger.info("[DEV EMAIL] To: %s | Reset link: %s", to_email, link)
         return
 
     msg = EmailMessage()
-    msg["Subject"] = "FaithConnect - Reset Your Password"
+    msg["Subject"] = subject
     msg["From"] = mail_from
     msg["To"] = to_email
-    msg.set_content(
-        "We received a request to reset your FaithConnect password.\n\n"
-        f"Choose a new password here:\n{reset_url}\n\n"
-        f"The link works once and expires in {ttl_minutes} minutes.\n\n"
-        "If you did not request this, you can safely ignore this email."
-    )
+    msg.set_content(body)
 
     port = _parse_smtp_port()
     username = os.getenv("SMTP_USERNAME")
@@ -113,4 +135,4 @@ def send_password_reset_email(to_email: str, reset_url: str, ttl_minutes: int) -
             server.login(username, password)
         server.send_message(msg)
 
-    logger.info("Password reset email dispatched to %s", to_email)
+    logger.info("Email dispatched to %s", to_email)

@@ -58,6 +58,7 @@ class AuthService:
         register_request,
         tenant_id: str | None = None,
         created_by: str | None = None,
+        commit: bool = True,
     ) -> User:
         """Create a new user account after checking for duplicate usernames.
 
@@ -68,8 +69,8 @@ class AuthService:
             is the userid of the admin, kept in the audit columns.
 
         Usage:
-            Called by `POST /register` in `app/api/auth.py`, which passes the
-            admin's own church. `app/create_admin.py` leaves `tenant_id` out and
+            Called by `app/services/logins.py`, which passes the admin's own
+            church and commits the login together with its person. `app/create_admin.py` leaves `tenant_id` out and
             adds the link itself, with the admin role.
         """
         normalized_username = register_request.username.strip().lower()
@@ -91,7 +92,7 @@ class AuthService:
         )
 
         logger.info("Registering user username=%s", normalized_username)
-        return self.repo.create(user, tenant_id=tenant_id)
+        return self.repo.create(user, tenant_id=tenant_id, commit=commit)
 
     def login(self, username: str, password: str) -> dict | None:
         """Verify credentials and return the user's details, role and Bearer token.

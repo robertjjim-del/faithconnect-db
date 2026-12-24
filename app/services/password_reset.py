@@ -33,7 +33,7 @@ from app.core.security import hash_password
 from app.models.password_reset_token import PasswordResetToken
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
-from app.services.email import send_password_reset_email
+from app.services.email import send_invite_email, send_password_reset_email
 
 # ==============================================================================
 # Constants & Logger
@@ -44,6 +44,9 @@ GENERIC_RESPONSE = (
 )
 
 INVALID_LINK = "This reset link is not valid or has expired. Please ask for a new one."
+
+# How long a new member has to choose their first password.
+INVITE_DAYS = 7
 
 logger = get_logger(__name__)
 
@@ -88,6 +91,14 @@ def _send_reset_email(to_email: str, reset_url: str, ttl_minutes: int) -> None:
         logger.exception("Could not send the password reset email. Check the SMTP settings")
 
 
+def _send_invite(to_email: str, link: str, church: str) -> None:
+    """Like `_send_reset_email`, for a new member."""
+    try:
+        send_invite_email(to_email, link, church, INVITE_DAYS)
+    except (OSError, ValueError):
+        logger.exception("Could not send the invitation email. Check the SMTP settings")
+
+
 # ==============================================================================
 # Public Service Functions
 # ==============================================================================
@@ -112,34 +123,47 @@ def request_password_reset(
     if not user or not user.is_active:
         return GENERIC_RESPONSE
 
+    ttl_minutes = _parse_ttl_minutes()
+    reset_url = _new_link(db, user, ttl_minutes, requested_ip)
+    db.commit()
+    send_later(_send_reset_email, user.username, reset_url, ttl_minutes)
+
+    return GENERIC_RESPONSE
+
+
+def invite(db: Session, user: User, church: str) -> Callable[[], None]:
+    """Make a link with which a new member chooses their first password.
+
+    It is an ordinary reset link that works for longer. Does not commit. Call the
+    function it returns, to send the email, after the commit and the response.
+    """
+    link = _new_link(db, user, INVITE_DAYS * 24 * 60)
+    return lambda: _send_invite(user.username, link, church)
+
+
+def _new_link(db: Session, user: User, ttl_minutes: int, requested_ip: str | None = None) -> str:
+    """Store a new token and return the link with it. Does not commit."""
     now = datetime.now(timezone.utc)
     user_uuid = _to_uuid(user.userid)
-    ttl_minutes = _parse_ttl_minutes()
     raw_token = secrets.token_urlsafe(32)
-    expires_at = now + timedelta(minutes=ttl_minutes)
 
     # Invalidate any prior unused tokens for this user before issuing a new one.
     db.query(PasswordResetToken).filter(
         PasswordResetToken.userid == user_uuid,
         PasswordResetToken.used_at.is_(None),
     ).update({"used_at": now, "lastupdateddate": now})
-
-    record = PasswordResetToken(
+    db.add(PasswordResetToken(
         userid=user_uuid,
         token_hash=_hash_token(raw_token),
-        expires_at=expires_at,
+        expires_at=now + timedelta(minutes=ttl_minutes),
         requested_ip=requested_ip,
-    )
-    db.add(record)
-    db.commit()
+    ))
+    db.flush()
 
     # Render sets RENDER_EXTERNAL_URL to the service's own web address.
     app_url = os.getenv("RENDER_EXTERNAL_URL") or "http://127.0.0.1:8550"
     base_url = os.getenv("RESET_LINK_BASE_URL") or f"{app_url}/reset-password"
-    reset_url = _build_reset_url(base_url, raw_token)
-    send_later(_send_reset_email, user.username, reset_url, ttl_minutes)
-
-    return GENERIC_RESPONSE
+    return _build_reset_url(base_url, raw_token)
 
 
 def confirm_password_reset(

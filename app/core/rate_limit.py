@@ -5,6 +5,7 @@ processes. FaithConnect runs as one process. If it ever runs as several, move
 the counts to a shared store such as the database.
 """
 
+import math
 import time
 from collections import deque
 from threading import Lock
@@ -37,10 +38,10 @@ class AttemptLimiter:
             while attempts and attempts[0] <= now - self.minutes * 60:
                 attempts.popleft()
             if len(attempts) >= self.limit:
-                wait = int(attempts[0] + self.minutes * 60 - now) + 1
+                wait = math.ceil(attempts[0] + self.minutes * 60 - now)
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail=f"Too many attempts. Please try again in {wait // 60 + 1} min.",
+                    detail=f"Too many attempts. Please try again in {math.ceil(wait / 60)} min.",
                     headers={"Retry-After": str(wait)},
                 )
             attempts.append(now)

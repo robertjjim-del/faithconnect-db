@@ -1,4 +1,6 @@
+import re
 import uuid
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -6,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app import create_admin
-from app.core.security import create_token, hash_password
+from app.core.security import create_token, pwd_context
 from app.db.session import SessionLocal, engine
 from app.main import app
 from app.schemas.auth import RegisterRequest
@@ -14,54 +16,29 @@ from app.services.auth_service import AuthService
 
 TENANT_ID = str(uuid.uuid4())
 PASSWORD = "correct-horse"
+# Fewer rounds than the app uses, so that each of many sign-ins is quick.
+PASSWORD_HASH = pwd_context.using(bcrypt__rounds=4).hash(PASSWORD)
 
-SCHEMA = """
-CREATE TABLE ref_status (statusid integer PRIMARY KEY, status_desc varchar);
-CREATE TABLE ref_role (roleid integer PRIMARY KEY, rolename varchar);
-CREATE TABLE tenant (
-    tenantid uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    tenantname varchar NOT NULL,
-    createddate timestamp DEFAULT now(),
-    slug text,
-    logo_url text,
-    statusid integer NOT NULL DEFAULT 1 REFERENCES ref_status,
-    createdby uuid,
-    lastupdateddate timestamptz,
-    lastupdatedby uuid
-);
-CREATE TABLE userapp (
-    userid uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    createdate timestamptz,
-    lastlogindate timestamptz,
-    status text,
-    username text,
-    password text NOT NULL,
-    firstname text,
-    lastname text,
-    createdby uuid,
-    lastupdateddate timestamptz,
-    lastupdatedby uuid
-);
-CREATE TABLE user_tenants (
-    userid uuid REFERENCES userapp ON DELETE CASCADE,
-    tenantid uuid REFERENCES tenant ON DELETE CASCADE,
-    role_id integer REFERENCES ref_role,
-    createddate timestamptz DEFAULT now(),
-    createdby uuid,
-    lastupdateddate timestamptz,
-    lastupdatedby uuid,
-    PRIMARY KEY (userid, tenantid)
-);
-INSERT INTO ref_status VALUES (1, 'Active');
+SCHEMA = (Path(__file__).parents[1] / "schema.sql").read_text(encoding="utf-8")
+# Settings and commands that belong to pg_dump and psql, not to the tables.
+SCHEMA = re.sub(r"(?m)^(SET |SELECT pg_catalog|CREATE SCHEMA|COMMENT ON SCHEMA|\\).*$", "", SCHEMA)
+LOOKUPS = """
+INSERT INTO ref_status VALUES (1, 'Active'), (3, 'Pending');
 INSERT INTO ref_role VALUES (1, 'Pastor'), (26, 'Platform Admin'), (27, 'Member');
+INSERT INTO ref_partytype VALUES (1, 'Church'), (14, 'Individual');
+INSERT INTO ref_relationshiptype VALUES (3, 'Branch Of'), (19, 'Wife Of'), (20, 'Child Of');
+INSERT INTO partycontacttype VALUES (1, 'Email'), (3, 'Mobile');
+INSERT INTO country_lookup VALUES ('UK', 'United Kingdom');
+INSERT INTO state_lookup VALUES ('LND', 'London', 'UK');
+INSERT INTO city_lookup VALUES ('LON', 'UK', 'LND', 'London');
 """
-TABLES = "user_tenants, userapp, tenant, ref_role, ref_status"
 
 
 @pytest.fixture
 def db():
     with engine.begin() as conn:
-        conn.execute(text(SCHEMA))
+        conn.exec_driver_sql(SCHEMA)
+        conn.execute(text(LOOKUPS))
         conn.execute(
             text("INSERT INTO tenant (tenantid, tenantname, slug) VALUES (:id, 'Grace', 'grace')"),
             {"id": TENANT_ID},
@@ -71,7 +48,7 @@ def db():
             yield session
     finally:
         with engine.begin() as conn:
-            conn.execute(text(f"DROP TABLE {TABLES}"))
+            conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
 
 
 @pytest.fixture
@@ -86,7 +63,7 @@ def add_user(db, username, status="active", role_id=None):
             "INSERT INTO userapp (userid, username, password, status) "
             "VALUES (:id, :username, :password, :status)"
         ),
-        {"id": user_id, "username": username, "password": hash_password(PASSWORD), "status": status},
+        {"id": user_id, "username": username, "password": PASSWORD_HASH, "status": status},
     )
     if role_id:
         db.execute(

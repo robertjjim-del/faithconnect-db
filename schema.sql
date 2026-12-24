@@ -286,7 +286,53 @@ CREATE TABLE public.party_directorychoice (
     createddate timestamp with time zone DEFAULT now(),
     createdby uuid,
     lastupdatedby uuid,
+    needsconfirming boolean DEFAULT false NOT NULL,
     CONSTRAINT party_directorychoice_agreement_check CHECK (((NOT islisted) OR ((agreedby_partyid IS NOT NULL) AND (agreeddate IS NOT NULL))))
+);
+
+
+--
+-- Name: party_merge; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.party_merge (
+    mergeid integer NOT NULL,
+    partyid integer NOT NULL,
+    mergedpartyid integer NOT NULL,
+    mergedname character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
+);
+
+
+--
+-- Name: party_merge_mergeid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_merge ALTER COLUMN mergeid ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.party_merge_mergeid_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: party_notduplicate; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.party_notduplicate (
+    partyid integer NOT NULL,
+    otherpartyid integer NOT NULL,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid,
+    CONSTRAINT party_notduplicate_order_check CHECK ((partyid < otherpartyid))
 );
 
 
@@ -993,6 +1039,38 @@ COMMENT ON COLUMN public.userapp.lastname IS 'lastname';
 
 
 --
+-- Name: userapp_request; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.userapp_request (
+    requestid integer NOT NULL,
+    tenantid uuid NOT NULL,
+    username text NOT NULL,
+    firstname text NOT NULL,
+    lastname text NOT NULL,
+    mobile text,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
+);
+
+
+--
+-- Name: userapp_request_requestid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.userapp_request ALTER COLUMN requestid ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.userapp_request_requestid_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: userpartymapping; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1099,6 +1177,22 @@ ALTER TABLE ONLY public.party_changerequest
 
 ALTER TABLE ONLY public.party_directorychoice
     ADD CONSTRAINT party_directorychoice_pkey PRIMARY KEY (partyid);
+
+
+--
+-- Name: party_merge party_merge_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_merge
+    ADD CONSTRAINT party_merge_pkey PRIMARY KEY (mergeid);
+
+
+--
+-- Name: party_notduplicate party_notduplicate_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_notduplicate
+    ADD CONSTRAINT party_notduplicate_pkey PRIMARY KEY (partyid, otherpartyid);
 
 
 --
@@ -1358,6 +1452,22 @@ ALTER TABLE ONLY public.userapp
 
 
 --
+-- Name: userapp_request userapp_request_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.userapp_request
+    ADD CONSTRAINT userapp_request_pkey PRIMARY KEY (requestid);
+
+
+--
+-- Name: userapp_request userapp_request_tenantid_username_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.userapp_request
+    ADD CONSTRAINT userapp_request_tenantid_username_key UNIQUE (tenantid, username);
+
+
+--
 -- Name: userapp userapp_username_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1528,6 +1638,30 @@ ALTER TABLE ONLY public.party_directorychoice
 
 ALTER TABLE ONLY public.party_directorychoice
     ADD CONSTRAINT party_directorychoice_recordedby_userid_fkey FOREIGN KEY (recordedby_userid) REFERENCES public.userapp(userid) ON UPDATE RESTRICT ON DELETE SET NULL;
+
+
+--
+-- Name: party_merge party_merge_partyid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_merge
+    ADD CONSTRAINT party_merge_partyid_fkey FOREIGN KEY (partyid) REFERENCES public.party(partyid) ON UPDATE RESTRICT ON DELETE CASCADE;
+
+
+--
+-- Name: party_notduplicate party_notduplicate_otherpartyid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_notduplicate
+    ADD CONSTRAINT party_notduplicate_otherpartyid_fkey FOREIGN KEY (otherpartyid) REFERENCES public.party(partyid) ON UPDATE RESTRICT ON DELETE CASCADE;
+
+
+--
+-- Name: party_notduplicate party_notduplicate_partyid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_notduplicate
+    ADD CONSTRAINT party_notduplicate_partyid_fkey FOREIGN KEY (partyid) REFERENCES public.party(partyid) ON UPDATE RESTRICT ON DELETE CASCADE;
 
 
 --
@@ -1731,6 +1865,14 @@ ALTER TABLE ONLY public.user_tenants
 
 
 --
+-- Name: userapp_request userapp_request_tenantid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.userapp_request
+    ADD CONSTRAINT userapp_request_tenantid_fkey FOREIGN KEY (tenantid) REFERENCES public.tenant(tenantid) ON UPDATE RESTRICT ON DELETE CASCADE;
+
+
+--
 -- Name: userpartymapping userpartymapping_partyid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1807,6 +1949,18 @@ ALTER TABLE public.party_changerequest ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.party_directorychoice ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: party_merge; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_merge ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: party_notduplicate; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_notduplicate ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: party_religiousprofile; Type: ROW SECURITY; Schema: public; Owner: -
@@ -1957,6 +2111,12 @@ ALTER TABLE public.user_tenants ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.userapp ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: userapp_request; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.userapp_request ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: userpartymapping; Type: ROW SECURITY; Schema: public; Owner: -

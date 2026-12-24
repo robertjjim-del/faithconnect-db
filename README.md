@@ -4,10 +4,10 @@ PostgreSQL database schema, lookup entities, and table documentation for **Faith
 
 ## Schema Overview
 
-The `public` schema contains **34 tables** grouped into five functional domains:
+The `public` schema contains **38 tables** grouped into five functional domains:
 
-- **Tenant & Access Control (`tenant`, `user_tenants`, `userapp`, `password_reset_tokens`, `userpartymapping`)** — Multi-tenant isolation, system accounts, and role-based access mappings.
-- **Party, Relationships & Faith Profiles (`party`, `partyrelationship`, `party_religiousprofile`, `partyroleassignment`, `partymode_of_contact`, `party_directorychoice`, `party_changerequest`, `ref_partytype`, `ref_relationshiptype`, `ref_role`, `ref_religion`, `religious_denomination`, `partycontacttype`, `ref_status`)** — Organizations, faith bodies, trusts, charities, individuals, hierarchies, roles, contact endpoints, and lifecycle statuses.
+- **Tenant & Access Control (`tenant`, `user_tenants`, `userapp`, `userapp_request`, `password_reset_tokens`, `userpartymapping`)** — Multi-tenant isolation, system accounts, and role-based access mappings.
+- **Party, Relationships & Faith Profiles (`party`, `partyrelationship`, `party_religiousprofile`, `partyroleassignment`, `partymode_of_contact`, `party_directorychoice`, `party_changerequest`, `party_notduplicate`, `party_merge`, `ref_partytype`, `ref_relationshiptype`, `ref_role`, `ref_religion`, `religious_denomination`, `partycontacttype`, `ref_status`)** — Organizations, faith bodies, trusts, charities, individuals, hierarchies, roles, contact endpoints, and lifecycle statuses.
 - **Services, Schedules & Rota Assignments (`partyservice`, `partyserviceschedule`, `activitiesassignment`, `activityassignment_individual`, `ref_servicetype`, `ref_dayofweek`, `ref_timeslot`, `ref_activitytype`)** — Recurring services, weekly schedules, time slots, activity slots, and individual rota/volunteer assignments.
 - **Compliance & Vetting (`individual_compliance`, `ref_compliancechecktype`, `ref_individual_compliancecheck`)** — Vetting checks (DBS, safeguarding, right to work) and check levels tied to role assignments.
 - **Locations & Addresses (`address`, `pincode_lookup`, `city_lookup`, `state_lookup`, `country_lookup`)** — Country, state/region, city, postcode/pincode lookups, and physical addresses.
@@ -86,6 +86,8 @@ erDiagram
     PARTY ||--o{ PARTYMODE_OF_CONTACT : has_contact
     PARTY ||--o| PARTY_DIRECTORYCHOICE : agreed_to_show
     PARTY ||--o| PARTY_CHANGEREQUEST : change_waiting
+    PARTY ||--o{ PARTY_NOTDUPLICATE : not_the_same_as
+    PARTY ||--o{ PARTY_MERGE : merged_into
     PARTYCONTACTTYPE ||--o{ PARTYMODE_OF_CONTACT : categorizes_contact
 ```
 ### 3. Services, Schedules & Rota Assignments
@@ -121,13 +123,14 @@ erDiagram
     PARTY ||--o{ ADDRESS : has_address
 ```
 
-## Complete Table Reference (34 Tables)
+## Complete Table Reference (38 Tables)
 
 | Domain | Table | Purpose |
 | :--- | :--- | :--- |
 | Tenant & Access | `tenant` | Top-level tenants (`tenantid`, `tenantname`, `createddate`, `slug`, `logo_url`, `statusid`). |
 | Tenant & Access | `user_tenants` | Links `userapp` accounts to `tenant` records with a role from `ref_role`. |
 | Tenant & Access | `userapp` | System user accounts (`userid`, `username`, `status`, login/create timestamps). |
+| Tenant & Access | `userapp_request` | Logins an admin has not decided about yet, because the person may be in the church already. |
 | Tenant & Access | `password_reset_tokens` | Hashed, expiring password-reset tokens per `userapp` account. |
 | Tenant & Access | `userpartymapping` | Links `userapp` accounts to `party` records, with a role from `ref_role`. |
 | Party & Faith | `party` | Core organizations, faith bodies, trusts, charities, and individuals. |
@@ -137,6 +140,8 @@ erDiagram
 | Party & Faith | `partymode_of_contact` | Contact values (email, phone, mobile, website, social) and primary flag. |
 | Party & Faith | `party_changerequest` | What a member asked to change about someone in their family, or to remove them, until an admin decides. |
 | Party & Faith | `party_directorychoice` | What each person agreed to show in the family directory, who agreed and when. No row means not listed. |
+| Party & Faith | `party_notduplicate` | Pairs of people who look alike and are two people, so that no admin is asked again. |
+| Party & Faith | `party_merge` | A note of each record that was merged into another, by whom and when. |
 | Party & Faith | `ref_partytype` | Lookup of party classifications (Church, Mosque, Temple, Charity, Trust, Diocese, Individual). |
 | Party & Faith | `ref_relationshiptype` | Lookup of relationship types (Belongs to, Under Authority Of, Branch Of, Affiliated With). |
 | Party & Faith | `ref_role` | Lookup of organizational, ministry, and governance roles. |
@@ -165,7 +170,7 @@ erDiagram
 
 ## Admin Accounts
 
-Only a logged-in admin can create accounts through `POST /register`. Each new account is linked to that admin's own church in `user_tenants`, without a role, which the app shows as "Member". An admin is a user whose row in `user_tenants` has the "Platform Admin" role. To create the first admin of a new database, or to make an existing account an admin, run this from the project root on a computer that has the `.env` file:
+Only a logged-in admin can create accounts through `POST /register`. Each new account is linked to that admin's own church in `user_tenants` and to a person in `party`. An admin is a user whose row in `user_tenants` has the "Platform Admin" role. To create the first admin of a new database, or to make an existing account an admin, run this from the project root on a computer that has the `.env` file:
 
 ```
 python -m app.create_admin --username you@example.com
@@ -181,8 +186,26 @@ Members open **Church directory** to search for people in their own church, and 
 
 - Nobody is listed until they agree. For someone without a login, the admin records how and when they agreed. Someone with a login chooses for themselves, and an admin can only hide them.
 - Under 18s appear by first name only, on their parents' page, and only if a parent agreed. Their contact details are not stored.
-- A login gets its `party` record the first time its family or listing is saved. A person in two churches has one record in each.
+- A new login gets its `party` record at once. An older login may get it the first time its family or listing is saved. A person in two churches has one record in each.
 - Towns come from `city_lookup`. Add a row there to offer another town. Postcodes are added to `pincode_lookup` as they are entered.
+
+## One Record for Each Person
+
+Someone can be added to a family first and get a login later. So that they are not entered twice, the app compares names, mobiles, emails and addresses, and an admin decides. It never joins two people by itself. The routes are in `app/api/duplicates.py`, the matching rules in `app/services/matching.py`, the rest in `app/services/duplicates.py` and `app/services/logins.py`, and the screens in `mobile_app/duplicate_screens.py`.
+
+| Match | Shown as |
+| :--- | :--- |
+| Same or similar name, and the same mobile or email | Very likely the same person |
+| Same or similar name, and the same address | Probably the same person |
+| Same or similar name only | Possible match, please check |
+| Another name, but the same mobile, email or address | May be family. Shown only while a login is created. |
+
+- **Register member** looks for a match before it creates a login. The admin connects the login to the person who is there, creates a new person, or decides later, which keeps the login in `userapp_request`.
+- **Possible duplicates** lists people who may be entered twice. It is worked out each time, so it follows every change. "Different people" is remembered in `party_notduplicate`.
+- **Merging** keeps the older record. The family, roles, checks and rota move to it, and `party_merge` says who merged them. If both have a login, the admin chooses one and the other is deactivated. A merge can't be undone in the app, and it never shows more in the directory than was agreed.
+- **Invite to app**, on a person's record, creates a login that is connected from the start. People without a login are under **Members**, **No login**.
+- Someone whose details were entered by others is asked to check them when they first sign in (`needsconfirming` in `party_directorychoice`). From then on, only they can change them.
+- New members get an email with a link, which works for 7 days, to choose their password. Where the app can't send email, the admin enters a temporary password instead.
 
 ## Services and Rotas
 

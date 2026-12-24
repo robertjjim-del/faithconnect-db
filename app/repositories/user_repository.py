@@ -46,11 +46,12 @@ class UserRepository:
         """Fetch a user by primary key, or `None` if not found."""
         return self.db.get(User, uuid.UUID(str(user_id)))
 
-    def create(self, user: User, tenant_id: str | None = None) -> User:
+    def create(self, user: User, tenant_id: str | None = None, commit: bool = True) -> User:
         """Persist a new `User`, linked to a church when `tenant_id` is given.
 
         The link gets the Member role, which gives no admin access. It stays empty,
-        with the same effect, if `ref_role` has no Member role.
+        with the same effect, if `ref_role` has no Member role. With `commit` false,
+        the caller commits, together with what else belongs to the new login.
         """
         self.db.add(user)
         if tenant_id is not None:
@@ -68,6 +69,9 @@ class UserRepository:
                     "created_by": user.createdby,
                 },
             )
-        self.db.commit()
-        self.db.refresh(user)
+        if commit:
+            self.db.commit()
+            self.db.refresh(user)
+        else:
+            self.db.flush()
         return user

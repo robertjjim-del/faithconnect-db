@@ -13,7 +13,6 @@ from tests.test_password_reset import (  # noqa: F401
     link_token,
     mail,
     reset,
-    reset_table,
 )
 
 

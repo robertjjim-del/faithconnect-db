@@ -12,7 +12,7 @@ from datetime import date, datetime
 
 import flet as ft
 
-from member_screens import BLUE, INK, LINE, MUTED, avatar
+from member_screens import AMBER, BLUE, INK, LINE, MUTED, avatar
 
 BORDER = "#B9C5D8"
 RELATIONSHIPS = {"husband": "Husband", "wife": "Wife", "child": "Child"}
@@ -255,7 +255,8 @@ class DetailFields:
 
 class DirectoryScreens:
     def __init__(self, page: ft.Page, call_api, in_background,
-                 on_open_family, on_open_form, on_form_closed, on_manage_family):
+                 on_open_family, on_open_form, on_form_closed, on_manage_family,
+                 on_compare, on_confirmed):
         self.page = page
         self.call_api = call_api
         self.in_background = in_background
@@ -263,6 +264,8 @@ class DirectoryScreens:
         self.on_open_form = on_open_form
         self.on_form_closed = on_form_closed
         self.on_manage_family = on_manage_family
+        self.on_compare = on_compare
+        self.on_confirmed = on_confirmed
         self.is_admin = False
         self.people: list[dict] = []
         self.family_title = ""
@@ -441,9 +444,10 @@ class DirectoryScreens:
         return card(*controls)
 
     # --- My directory listing ---
-    def load_listing(self) -> bool:
+    def load_listing(self, only_to_confirm: bool = False) -> bool:
+        """`only_to_confirm`: only if someone else entered these details."""
         listing = self.call_api("GET", "/directory/me")
-        if listing is None:
+        if listing is None or (only_to_confirm and not listing["needs_confirming"]):
             return False
         self._draw_listing(listing)
         return True
@@ -458,6 +462,7 @@ class DirectoryScreens:
                 )
             ]
             return
+        to_confirm = listing["needs_confirming"]
         fields = DetailFields(listing, listing["cities"])
         listed = SwitchRow(
             "List me in the directory", listing["is_listed"],
@@ -496,16 +501,32 @@ class DirectoryScreens:
                 },
                 done="Saved.",
             )
-            if saved is not None:
+            if saved is None:
+                return
+            if to_confirm:
+                self.on_confirmed()
+            else:
                 self._draw_listing(saved)
                 self.page.update()
 
         controls = [
             ft.Text(
+                f"Welcome, {listing['name'].split()[0]}",
+                size=22, weight=ft.FontWeight.BOLD, color=INK,
+            ),
+            ft.Text(
+                f"{listing['added_by'] or 'A church admin'} added these details for you. Please "
+                "check them and choose what other members can see.",
+                size=16, color=MUTED,
+            ),
+        ] if to_confirm else [
+            ft.Text(
                 f"{listing['name']}, choose what other members of your church can see. "
                 "You can change this at any time.",
                 size=16, color=MUTED,
             ),
+        ]
+        controls += [
             ft.Column([listed, adult], spacing=0),
             heading("My details"),
             *fields.controls,
@@ -517,7 +538,14 @@ class DirectoryScreens:
                 ft.Column(list(children.values()), spacing=0),
                 note("Please ask older children before you list them."),
             ]
-        controls.append(primary_button("Save my choices", self.in_background(save)))
+        controls.append(primary_button(
+            "Confirm my details" if to_confirm else "Save my choices", self.in_background(save)
+        ))
+        if to_confirm:
+            controls.append(note(
+                "Until you confirm, members see what was agreed for you. After that, only you "
+                "choose what is shown."
+            ))
         self.listing_view.controls = controls
 
     # --- An admin's view of a member's family ---
@@ -547,22 +575,32 @@ class DirectoryScreens:
             primary_button("Add family member", lambda _e: self._open_new(family)),
             note(f"{family['name']} chooses their own details in “My directory listing”."),
         ]
-        if family["same_name"]:
+        if family["duplicates"]:
             self.admin_family_view.controls += [
-                heading("Same name in another family"),
-                ft.Column([
-                    person_row(
-                        p["name"], f"{RELATIONSHIPS[p['relationship']]} of {p['family_of']}, no app login",
-                        self.in_background(lambda _e, p=p: self._manage(p["party_id"])),
-                    )
-                    for p in family["same_name"]
-                ], spacing=0),
-                note(
-                    "If this is the same person, remove them from that family and add them again "
-                    "with their app login."
-                ),
+                heading("Possible duplicates"),
+                *(self._duplicate(pair) for pair in family["duplicates"]),
             ]
         return True
+
+    def _duplicate(self, pair: dict) -> ft.Control:
+        """Someone who may be the same person as `a`, for an admin to compare."""
+        a, b = pair["a"], pair["b"]
+        place = f"{b['relationship'].capitalize()} of {b['family_of']}" if b["family_of"] else None
+        about = [place, f"signs in with {b['username']}" if b["username"] else "no app login"]
+        return card(
+            ft.Text(
+                f"{a['name']} may be entered twice", size=16, weight=ft.FontWeight.W_500, color=INK
+            ),
+            ft.Text(
+                f"{', '.join(pair['reasons'])}. The other record: {b['name']}, "
+                f"{', '.join(filter(None, about))}.",
+                size=14, color=AMBER,
+            ),
+            ft.OutlinedButton(
+                "Compare", height=44,
+                on_click=self.in_background(lambda _e: self.on_compare(pair)),
+            ),
+        )
 
     # --- A member's own family ---
     def load_my_family(self) -> bool:
@@ -579,7 +617,9 @@ class DirectoryScreens:
             person_row(
                 m["name"],
                 f"{RELATIONSHIPS[m['relationship']]}, "
-                + (request_text(m) or "approved"),
+                + (request_text(m)
+                   or ("manages their own details" if m["has_login"] and not m["is_under_18"]
+                       else "approved")),
                 lambda _e, m=m: self._open_own(family, m),
             )
             for m in family["members"]
@@ -613,10 +653,11 @@ class DirectoryScreens:
             ]
         elif person["has_login"]:
             self.form_view.controls = [
-                *self._person_heading(person, "approved"),
+                *self._person_heading(
+                    person, "approved" if person["is_under_18"] else "manages their own details"),
                 note(
-                    "They have an app login, so they change their own details in “My directory "
-                    "listing”."
+                    "They have their own app login, so they choose what to show and you can’t "
+                    "change their details. You can still ask to remove them from your family."
                 ),
                 self._ask_removal_button(person),
             ]
@@ -690,6 +731,8 @@ class DirectoryScreens:
             self._detail_row(f"{label}, {'will be shown' if shown else 'will not be shown'}", value)
             for label, value, shown in contact_rows(request) if value
         ]
+        if not (request["mobile"] or request["email"]):
+            rows.insert(0, self._detail_row("Mobile and email", "Not given"))
         if young:
             rows = [note("Under 18. Only the first name is shown, on the family’s page.")]
         account = ft.Dropdown(
@@ -706,6 +749,7 @@ class DirectoryScreens:
             card(*rows, self._detail_row(
                 "What a parent agreed to" if young else "How they agreed", agreement_text(request)
             )),
+            *(self._duplicate(pair) for pair in request["duplicates"]),
             ft.Row([account]),
             note(
                 "If they sign in to the app themselves, choose their login. Their own details and "
@@ -860,6 +904,10 @@ class DirectoryScreens:
         under_18 = SwitchRow("Under 18", person.get("is_under_18", True),
                              "Only their first name can be shown")
         fields = DetailFields(person, family["cities"])
+        no_contact = SwitchRow(
+            "I don’t have their mobile or email", False,
+            "Your admin will check if they are in the church already",
+        )
         agreed_heading = heading("")
         listed = SwitchRow("Be listed in the directory", person.get("is_listed", False))
         shows = {
@@ -898,6 +946,7 @@ class DirectoryScreens:
             under_18.visible = is_child()
             name_row.visible = agreement.visible = not linked
             details_box.visible = not linked and not is_young()
+            no_contact.visible = own and new and not is_young()
             shows_box.visible = listed.on and not is_young()
             how.visible = when.visible = listed.on and not (own and is_young())
             login_note.visible = linked
@@ -931,6 +980,9 @@ class DirectoryScreens:
             details = {} if is_young() else fields.read()
             if details is None or any((first.error, last.error, how.error, when.error)):
                 return None
+            if no_contact.visible and not (details["mobile"] or details["email"] or no_contact.on):
+                fields.mobile.error = "Enter a mobile or email, or turn on the switch below"
+                return None
             return {
                 **details,
                 "first_name": first.value.strip(),
@@ -940,6 +992,7 @@ class DirectoryScreens:
                 **{key: listed.on and not is_young() and row.on for key, row in shows.items()},
                 "how_agreed": (how.value or "").strip() if how.visible else "",
                 "agreed_date": agreed.isoformat() if how.visible else None,
+                "has_no_contact": no_contact.visible and no_contact.on,
             }
 
         def save(_e):
@@ -966,7 +1019,7 @@ class DirectoryScreens:
         if new:
             controls += [kind] if own else [kind, ft.Row([account])]
         controls += [
-            login_note, name_row, under_18, details_box, agreement,
+            login_note, name_row, under_18, details_box, no_contact, agreement,
             primary_button("Send for approval" if own else "Save family member", self.in_background(save)),
         ]
         if own and person.get("request") == "change":

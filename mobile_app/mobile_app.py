@@ -8,6 +8,7 @@ import httpx
 
 from church_screens import ChurchScreens
 from directory_screens import DirectoryScreens, heading
+from duplicate_screens import DuplicateScreens, duplicates_summary
 from member_screens import AMBER, BLUE, INK, MUTED, NAVY, MemberScreens, summary
 from rota_screens import PersonPicker, RotaScreens, services_summary
 from serving_screens import ServingScreens, checks_summary, serving_summary
@@ -17,7 +18,6 @@ from serving_screens import ServingScreens, checks_summary, serving_summary
 API_BASE = "http://127.0.0.1:8000"
 
 LOGIN_PATH = "/login"
-REGISTER_PATH = "/register"
 FORGOT_PASSWORD_PATH = "/forgot-password"
 RESET_PASSWORD_PATH = "/reset-password"
 ME_PATH = "/me"  # Optional fallback if /login doesn't return role/is_admin
@@ -145,21 +145,6 @@ def main(page: ft.Page):
         can_reveal_password=True,
     )
 
-    # --- Admin Register Controls ---
-    reg_username = ft.TextField(label="Member Username (Email Address)")
-    reg_password = ft.TextField(
-        label="Temporary Password",
-        password=True,
-        can_reveal_password=True,
-    )
-    reg_password_confirm = ft.TextField(
-        label="Confirm Temporary Password",
-        password=True,
-        can_reveal_password=True,
-    )
-    reg_firstname = ft.TextField(label="First name")
-    reg_lastname = ft.TextField(label="Last name")
-
     # --- Forgot Password Controls ---
     forgot_email = ft.TextField(
         label="Username (Email address)",
@@ -186,6 +171,7 @@ def main(page: ft.Page):
     requests_summary = ft.Text("", size=14, color=MUTED)
     rota_summary = ft.Text("", size=14, color=MUTED)
     roles_summary = ft.Text("", size=14, color=MUTED)
+    copies_summary = ft.Text("", size=14, color=MUTED)
     safeguarding_summary = ft.Text("", size=14, color=MUTED)
 
     # The family an admin is changing, and the screen they came from.
@@ -196,29 +182,15 @@ def main(page: ft.Page):
         status_text.color = color
         page.update()
 
-    def validate_password_match(_e=None):
-        p1 = reg_password.value or ""
-        p2 = reg_password_confirm.value or ""
-
-        if p2 and p1 != p2:
-            reg_password_confirm.error = "Passwords do not match"
-        else:
-            reg_password_confirm.error = None
-
-        page.update()
-
-    reg_password.on_change = validate_password_match
-    reg_password_confirm.on_change = validate_password_match
-
     def show_screen(view, title=None, on_back=None, action=None, scroll=True):
         """Show one screen and hide the others.
 
         `title` adds the blue bar, `on_back` its back arrow and `action` a
         floating button. Use `scroll=False` for a screen that scrolls by itself.
         """
-        for screen in (auth_section, reset_view, home_view, admin_register_view,
+        for screen in (auth_section, reset_view, home_view,
                        members.list_view, members.details_view, *directory.views,
-                       picker.view, *rota.views, *church.views, *serving.views):
+                       picker.view, *rota.views, *church.views, *serving.views, *duplicates.views):
             screen.visible = screen is view
         app_name.visible = title is None
         page.appbar = ft.AppBar(
@@ -267,7 +239,8 @@ def main(page: ft.Page):
         rota_summary.value = "Plan who does what"
         roles_summary.value = "Record who serves as what"
         safeguarding_summary.value = "Keep DBS and training up to date"
-        rota_summary.color = safeguarding_summary.color = MUTED
+        copies_summary.value = "Find people entered twice"
+        rota_summary.color = safeguarding_summary.color = copies_summary.color = MUTED
         show_screen(home_view, "FaithConnect")
         if session["is_admin"] and members.load():
             members_summary.value = summary(members.members)
@@ -282,6 +255,8 @@ def main(page: ft.Page):
                 roles_summary.value = serving_summary(found["serving"])
                 safeguarding_summary.value = checks_summary(found["checks"])
                 safeguarding_summary.color = AMBER if found["checks"] else MUTED
+                copies_summary.value = duplicates_summary(found["duplicates"])
+                copies_summary.color = AMBER if found["duplicates"] else MUTED
             page.update()
 
     def show_members(_e=None):
@@ -295,14 +270,15 @@ def main(page: ft.Page):
                 bgcolor=BLUE,
                 foreground_color=ft.Colors.WHITE,
                 shape=ft.StadiumBorder(),
-                on_click=lambda _e: show_admin_register(on_back=show_members),
+                on_click=in_background(
+                    lambda _e: duplicates.show_register(on_back=show_members)),
             ),
             scroll=False,
         )
-        if members.load():
+        if members.load() and members.load_people():
             page.update()
 
-    def show_member_details():
+    def show_member_details(_e=None):
         show_screen(members.details_view, "Member details", on_back=show_members)
 
     def show_directory(_e=None):
@@ -351,12 +327,18 @@ def main(page: ft.Page):
             "requests": show_requests,
         }[directory.form_parent]()
 
-    def show_admin_register(_e=None, on_back=None):
-        if not session["is_admin"]:
-            show_home()
-            set_status("Access denied: Only admins can register new users.", ft.Colors.RED_700)
-            return
-        show_screen(admin_register_view, "Register member", on_back=on_back or show_home)
+    def show_details_to_confirm():
+        """Ask someone with a new login to check what others entered about them."""
+        if directory.load_listing(only_to_confirm=True):
+            show_screen(directory.listing_view, "Check your details", on_back=show_home)
+
+    def show_confirmed():
+        show_home()
+        set_status("Thank you. Your details are saved.", ft.Colors.GREEN_700)
+
+    def show_member_record(_e=None):
+        if members.current:
+            duplicates.show_member(members.current["userid"], on_back=show_member_details)
 
     def call_api(method: str, path: str, json=None, done: str = ""):
         """Send a signed-in request. Returns the JSON, or None after showing the error."""
@@ -388,16 +370,21 @@ def main(page: ft.Page):
     members = MemberScreens(
         page, call_api, in_background,
         on_open_member=show_member_details, on_open_family=show_member_family,
+        on_open_record=show_member_record,
+        on_open_person=lambda party_id: duplicates.show_person(party_id, on_back=show_members),
     )
     directory = DirectoryScreens(
         page, call_api, in_background,
         on_open_family=show_family, on_open_form=show_family_form,
         on_form_closed=close_family_form, on_manage_family=show_family_from_directory,
+        on_compare=lambda pair: duplicates.show_compare(pair, on_back=close_family_form),
+        on_confirmed=show_confirmed,
     )
     picker = PersonPicker(page, call_api, in_background, show_screen)
     rota = RotaScreens(page, call_api, in_background, show_screen, show_home, picker)
     church = ChurchScreens(page, call_api, in_background, show_screen, show_home)
     serving = ServingScreens(page, call_api, in_background, show_screen, show_home, picker)
+    duplicates = DuplicateScreens(page, call_api, in_background, show_screen, show_home)
 
     def handle_logout(_e):
         session["token"] = None
@@ -406,15 +393,9 @@ def main(page: ft.Page):
         session["is_admin"] = False
         session["labels"] = {"welcome": "", "person": ""}
         members.clear()
-        for screens in (directory, picker, rota, church, serving):
+        for screens in (directory, picker, rota, church, serving, duplicates):
             screens.clear()
         login_password.value = ""
-        reg_username.value = ""
-        reg_password.value = ""
-        reg_password_confirm.value = ""
-        reg_password_confirm.error = None
-        reg_firstname.value = ""
-        reg_lastname.value = ""
         show_login()
 
     def fetch_current_user_admin_status(client: httpx.Client, token: str) -> bool:
@@ -445,6 +426,8 @@ def main(page: ft.Page):
         session["role"] = "admin" if is_admin else "member"
         session["labels"] = home_labels(data, session["username"], is_admin)
         show_home()
+        if token and data.get("tenant_id"):
+            show_details_to_confirm()
 
     def handle_login(_e):
         if not login_username.value.strip() or not login_password.value:
@@ -468,93 +451,6 @@ def main(page: ft.Page):
                     start_session(resp.json(), client)
                 else:
                     set_status(error_message(resp), ft.Colors.RED_700)
-        except httpx.HTTPError as exc:
-            set_status(f"Connection error: {exc}", ft.Colors.RED_700)
-        finally:
-            spinner.visible = False
-            page.update()
-
-    def handle_register(_e):
-        if not session["is_admin"]:
-            set_status("Only admins can create member accounts.", ft.Colors.RED_700)
-            return
-
-        username = (reg_username.value or "").strip()
-        password = reg_password.value or ""
-        password_confirm = reg_password_confirm.value or ""
-
-        reg_username.error = None
-        reg_password.error = None
-        reg_password_confirm.error = None
-
-        if not username:
-            reg_username.error = "Username is required"
-            set_status("Username and both password fields are required.", ft.Colors.RED_700)
-            page.update()
-            return
-
-        if not password or not password_confirm:
-            if not password:
-                reg_password.error = "Temporary password is required"
-            if not password_confirm:
-                reg_password_confirm.error = "Please confirm the password"
-            set_status("Username and both password fields are required.", ft.Colors.RED_700)
-            page.update()
-            return
-
-        if not (reg_firstname.value or "").strip() or not (reg_lastname.value or "").strip():
-            set_status("First name and last name are required.", ft.Colors.RED_700)
-            return
-
-        if password != password_confirm:
-            reg_password_confirm.error = "Passwords do not match"
-            set_status("Passwords do not match. Please re-enter both entries.", ft.Colors.RED_700)
-            page.update()
-            return
-
-        if len(password) < 8:
-            reg_password.error = "Must be at least 8 characters"
-            set_status("Password must be at least 8 characters long.", ft.Colors.RED_700)
-            page.update()
-            return
-
-        spinner.visible = True
-        set_status("Creating member account...")
-
-        payload = {
-            "username": username,
-            "password": password,
-            "firstname": reg_firstname.value.strip(),
-            "lastname": reg_lastname.value.strip(),
-        }
-
-        headers = {}
-        if session["token"]:
-            headers["Authorization"] = f"Bearer {session['token']}"
-
-        try:
-            with api_client() as client:
-                resp = client.post(
-                    f"{API_BASE}{REGISTER_PATH}",
-                    json=payload,
-                    headers=headers,
-                )
-
-            if resp.is_success:
-                church = resp.json().get("tenant_name")
-                account = f"{username} at {church}" if church else username
-                set_status(
-                    f"Account created for {account}. Share the credentials securely with the member.",
-                    ft.Colors.GREEN_700,
-                )
-                reg_username.value = ""
-                reg_password.value = ""
-                reg_password_confirm.value = ""
-                reg_password_confirm.error = None
-                reg_firstname.value = ""
-                reg_lastname.value = ""
-            else:
-                set_status(error_message(resp), ft.Colors.RED_700)
         except httpx.HTTPError as exc:
             set_status(f"Connection error: {exc}", ft.Colors.RED_700)
         finally:
@@ -738,17 +634,22 @@ def main(page: ft.Page):
     requests_card = home_card(
         ft.Icons.HOW_TO_REG, "Family requests", requests_summary, in_background(show_requests)
     )
+    duplicates_card = home_card(
+        ft.Icons.MERGE_TYPE, "Possible duplicates", copies_summary,
+        in_background(duplicates.show_list),
+    )
     admin_register_card = home_card(
         ft.Icons.PERSON_ADD_ALT,
         "Register member",
         ft.Text("Create a sign-in for someone new", size=14, color=MUTED),
-        show_admin_register,
+        in_background(lambda _e: duplicates.show_register(on_back=show_home)),
     )
     # Only admins see these, from the heading down.
     admin_items = [
         ft.Container(heading("For admins"), padding=ft.Padding.only(top=8)),
         members_card,
         requests_card,
+        duplicates_card,
         home_card(
             ft.Icons.CALENDAR_TODAY, "Services and rota", rota_summary,
             in_background(rota.show_services),
@@ -808,31 +709,6 @@ def main(page: ft.Page):
         visible=False,
     )
 
-    admin_register_view = ft.Column(
-        controls=[
-            ft.Text(
-                "Create a username and temporary password to share with the member.",
-                size=15,
-                color=MUTED,
-            ),
-            reg_username,
-            reg_password,
-            reg_password_confirm,
-            reg_firstname,
-            reg_lastname,
-            ft.FilledButton(
-                "Create member account",
-                height=50,
-                bgcolor=BLUE,
-                color=ft.Colors.WHITE,
-                on_click=in_background(handle_register),
-            ),
-        ],
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-        spacing=18,
-        visible=False,
-    )
-
     app_name = ft.Text("FaithConnect", size=28, weight=ft.FontWeight.BOLD)
     status_box = ft.Container(content=ft.Column([spinner, status_text], tight=True))
     content = ft.Column(
@@ -848,7 +724,7 @@ def main(page: ft.Page):
             *rota.views,
             *church.views,
             *serving.views,
-            admin_register_view,
+            *duplicates.views,
             status_box,
         ],
         spacing=14,

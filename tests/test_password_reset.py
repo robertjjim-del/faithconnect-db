@@ -4,7 +4,6 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from sqlalchemy import text
 
-from app.db.session import engine
 from app.services import email as email_service
 from tests.test_auth_security import (  # noqa: F401
     add_user,
@@ -14,26 +13,6 @@ from tests.test_auth_security import (  # noqa: F401
 )
 
 NEW_PASSWORD = "brand-new-password"
-
-
-@pytest.fixture(autouse=True)
-def reset_table(db):  # noqa: F811
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                "CREATE TABLE password_reset_tokens ("
-                "token_id bigserial PRIMARY KEY, "
-                "userid uuid NOT NULL REFERENCES userapp ON DELETE CASCADE, "
-                "token_hash varchar(128) NOT NULL UNIQUE, expires_at timestamptz NOT NULL, "
-                "used_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), "
-                "requested_ip varchar(64), createdby uuid, "
-                "lastupdateddate timestamptz, lastupdatedby uuid)"
-            )
-        )
-    yield
-    db.rollback()
-    with engine.begin() as conn:
-        conn.execute(text("DROP TABLE password_reset_tokens"))
 
 
 @pytest.fixture

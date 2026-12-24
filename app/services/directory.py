@@ -159,6 +159,9 @@ def my_listing(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
         "name": _user_name(user),
         "is_under_18": None,
         "has_spouse": False,
+        # Whether someone else entered these details, and the login has not checked them yet.
+        "needs_confirming": False,
+        "added_by": None,
         "children": [],
         "cities": _cities(db),
         **_no_details(),
@@ -179,7 +182,28 @@ def my_listing(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
         ],
     }
     listing["email"] = listing["email"] or _login_email(user)
+    if needs_confirming(db, party_id):
+        listing |= {"needs_confirming": True, "added_by": _added_by(db, party_id)}
     return listing
+
+
+def needs_confirming(db: Session, party_id: int) -> bool:
+    """Whether someone with a login still has to check what others chose for them."""
+    return bool(db.execute(
+        text("SELECT needsconfirming FROM public.party_directorychoice WHERE partyid = :id"),
+        {"id": party_id},
+    ).scalar())
+
+
+def _added_by(db: Session, party_id: int) -> str | None:
+    user = db.execute(
+        text(
+            "SELECT u.username, u.firstname, u.lastname FROM public.party p "
+            "JOIN public.userapp u ON u.userid = p.createdby WHERE p.partyid = :id"
+        ),
+        {"id": party_id},
+    ).mappings().first()
+    return _user_name(user) if user else None
 
 
 def save_my_listing(
@@ -229,12 +253,11 @@ def admin_family(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
         _admin_view(db, tenant_id, member_id, relationship)
         for member_id, relationship in _family_of(db, tenant_id, party_id)
     ]
-    name = _user_name(user)
     in_family = {member["user_id"] for member in members} | {str(user_id)}
     return {
-        "name": name,
+        "name": _user_name(user),
+        "party_id": party_id,
         "members": members,
-        "same_name": _same_name(db, tenant_id, name, {party_id, *(m["party_id"] for m in members)}),
         "accounts": [a for a in _accounts(db, tenant_id) if a["user_id"] not in in_family],
         "cities": _cities(db),
     }
@@ -305,7 +328,7 @@ def my_family(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
         if view["user_id"]:
             view = {
                 key: view[key]
-                for key in ("party_id", "relationship", "name", "is_waiting", "request")
+                for key in ("party_id", "relationship", "name", "is_under_18", "is_waiting", "request")
             } | {"has_login": True}
         else:
             change = _change_of(db, member_id)
@@ -329,6 +352,11 @@ def request_family_member(
         raise DirectoryRefusedError("You are under 18. Please ask a parent to add your family.")
     if new.relationship == "child":
         new = _agreed_by_parent(new)
+    if not (new.is_under_18 or new.mobile or new.email or new.has_no_contact):
+        # It helps an admin to see whether this person is in the church already.
+        raise DirectoryRefusedError(
+            "Please enter their mobile or email, or choose “I don’t have it”."
+        )
     _add(db, tenant_id, party_id, new, by=user_id, waiting=True)
     db.commit()
     return my_family(db, tenant_id, user_id)
@@ -415,7 +443,6 @@ def family_requests(db: Session, tenant_id: str) -> dict[str, Any]:
         new = change and change["details"]
         if new and new["address"]:
             new["address"]["city_name"] = city_names.get(new["address"]["city"], "")
-        email = (view["email"] or "").lower()
         requests.append({
             **view,
             "kind": "add" if change is None else "change" if new else "remove",
@@ -423,10 +450,6 @@ def family_requests(db: Session, tenant_id: str) -> dict[str, Any]:
             "family_of": _person(db, tenant_id, owner_id)["partyname"],
             "requested_by": _user_name(row) if row["username"] else None,
             "requested_on": row["asked_on"],
-            # The login that this person seems to have already.
-            "suggested_user_id": next(
-                (a["user_id"] for a in accounts if a["username"].lower() == email), None
-            ),
         })
     return {"requests": requests, "accounts": accounts}
 
@@ -472,14 +495,7 @@ def _approve_new(
     and they keep choosing for themselves.
     """
     if approval.user_id is None:
-        db.execute(
-            text(
-                "UPDATE public.party SET operation_status = "
-                "(SELECT statusid FROM public.ref_status WHERE status_desc = 'Active'), "
-                "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) WHERE partyid = :id"
-            ),
-            {"id": party_id, "by": admin_id},
-        )
+        activate(db, party_id, by=admin_id)
         return
     place = _place_in_family(_links(db, tenant_id), party_id)
     if place is None:
@@ -491,6 +507,18 @@ def _approve_new(
         relationship=relationship, user_id=approval.user_id, is_under_18=under_18
     )
     _add(db, tenant_id, owner_id, linked, by=admin_id)
+
+
+def activate(db: Session, party_id: int, by: str) -> None:
+    """Approve someone who is waiting. Does not commit."""
+    db.execute(
+        text(
+            "UPDATE public.party SET operation_status = "
+            "(SELECT statusid FROM public.ref_status WHERE status_desc = 'Active'), "
+            "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) WHERE partyid = :id"
+        ),
+        {"id": party_id, "by": by},
+    )
 
 
 def decline(db: Session, tenant_id: str, admin_id: str, party_id: int) -> None:
@@ -793,35 +821,6 @@ def family_login(db: Session, tenant_id: str, party_id: int) -> dict[str, str]:
     raise PersonNotFoundError
 
 
-def _same_name(
-    db: Session, tenant_id: str, name: str, family: set[int | None]
-) -> list[dict[str, Any]]:
-    """People without a login who have the same name, but are in another family.
-
-    An admin who looks for one of the two may otherwise open the wrong one.
-    """
-    found = db.execute(
-        text(
-            "SELECT p.partyid, p.partyname FROM public.party p "
-            "WHERE p.tenantid = CAST(:tenant_id AS uuid) "
-            "AND lower(trim(p.partyname)) = lower(trim(:name)) AND NOT EXISTS "
-            "(SELECT 1 FROM public.userpartymapping m WHERE m.partyid = p.partyid) "
-            "ORDER BY p.partyid"
-        ),
-        {"tenant_id": tenant_id, "name": name},
-    ).all()
-    links = _links(db, tenant_id) if found else []
-    places = {p.partyid: _place_in_family(links, p.partyid) for p in found}
-    return [
-        {
-            "party_id": p.partyid, "name": p.partyname,
-            "relationship": places[p.partyid][1],
-            "family_of": _person(db, tenant_id, places[p.partyid][0])["partyname"],
-        }
-        for p in found if p.partyid not in family and places[p.partyid]
-    ]
-
-
 def _accounts(db: Session, tenant_id: str) -> list[dict[str, str]]:
     """The active logins of the church, for an admin to choose from."""
     rows = db.execute(
@@ -897,18 +896,23 @@ def _party_for_user(db: Session, tenant_id: str, user_id: str, by: str) -> int:
     party_id = _party_of_user(db, tenant_id, user_id)
     if party_id is None:
         party_id = _new_party(db, tenant_id, _user_name(user), under_18=None, by=by)
-        db.execute(
-            text(
-                "INSERT INTO public.userpartymapping (userid, partyid, role_id, createdby) "
-                "SELECT CAST(:user_id AS uuid), :party_id, COALESCE(CAST(:role_id AS integer), "
-                "(SELECT min(roleid) FROM public.ref_role WHERE rolename = :member)), CAST(:by AS uuid)"
-            ),
-            {
-                "user_id": user_id, "party_id": party_id,
-                "role_id": user["role_id"], "member": MEMBER_ROLE_NAME, "by": by,
-            },
-        )
+        attach_login(db, party_id, user, by=by)
     return party_id
+
+
+def attach_login(db: Session, party_id: int, user: dict[str, Any], by: str) -> None:
+    """Make a login, as returned by `_user`, the login of a person. Does not commit."""
+    db.execute(
+        text(
+            "INSERT INTO public.userpartymapping (userid, partyid, role_id, createdby) "
+            "SELECT CAST(:user_id AS uuid), :party_id, COALESCE(CAST(:role_id AS integer), "
+            "(SELECT min(roleid) FROM public.ref_role WHERE rolename = :member)), CAST(:by AS uuid)"
+        ),
+        {
+            "user_id": user["userid"], "party_id": party_id,
+            "role_id": user["role_id"], "member": MEMBER_ROLE_NAME, "by": by,
+        },
+    )
 
 
 def _login_of(db: Session, party_id: int) -> str | None:
@@ -1269,7 +1273,7 @@ def _save_choice(
                 showaddress = EXCLUDED.showaddress, agreedby_partyid = EXCLUDED.agreedby_partyid,
                 agreeddate = EXCLUDED.agreeddate, howagreed = EXCLUDED.howagreed,
                 recordedby_userid = EXCLUDED.recordedby_userid, updateddate = now(),
-                lastupdatedby = EXCLUDED.lastupdatedby
+                lastupdatedby = EXCLUDED.lastupdatedby, needsconfirming = false
             """
         ),
         {

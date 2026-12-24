@@ -22,7 +22,9 @@ from app.schemas.directory import (
     ListingUpdate,
     NewFamilyMember,
 )
+from app.schemas.people import PersonChoice
 from app.services import directory as service
+from app.services import duplicates
 
 router = APIRouter(tags=["directory"])
 logger = get_logger("app.api.directory")
@@ -108,9 +110,20 @@ def family_page(party_id: int, member: Member, db: Db) -> dict[str, Any]:
 
 
 # --- Admins ---
+def _with_duplicates(
+    db: Session, tenant_id: str, family: dict[str, Any], user_id: uuid.UUID
+) -> dict[str, Any]:
+    """Add the pairs to check for this login and everyone in the family."""
+    own_id = family["party_id"]
+    people = [PersonChoice(party_id=own_id) if own_id else PersonChoice(user_id=user_id)]
+    people += [PersonChoice(party_id=m["party_id"]) for m in family["members"]]
+    return {**family, "duplicates": duplicates.pairs_with(db, tenant_id, people)}
+
+
 @router.get("/admin/members/{user_id}/family")
 def admin_family(user_id: uuid.UUID, admin: Admin, db: Db) -> dict[str, Any]:
-    return service.admin_family(db, admin["tenant_id"], str(user_id))
+    family = service.admin_family(db, admin["tenant_id"], str(user_id))
+    return _with_duplicates(db, admin["tenant_id"], family, user_id)
 
 
 @router.get("/admin/family/{party_id}/login")
@@ -126,7 +139,7 @@ def add_family_member(
     """Add a husband, wife or child. Send `user_id` for someone who has a login."""
     family = service.add_family_member(db, admin["tenant_id"], admin["user_id"], str(user_id), new)
     logger.info("Family member added for userid=%s by admin userid=%s", user_id, admin["user_id"])
-    return family
+    return _with_duplicates(db, admin["tenant_id"], family, user_id)
 
 
 @router.delete("/admin/members/{user_id}/family/{party_id}")
@@ -135,7 +148,8 @@ def remove_family_member(user_id: uuid.UUID, party_id: int, admin: Admin, db: Db
         db, admin["tenant_id"], admin["user_id"], str(user_id), party_id
     )
     logger.info("Family member partyid=%s removed by admin userid=%s", party_id, admin["user_id"])
-    return service.admin_family(db, admin["tenant_id"], str(user_id))
+    family = service.admin_family(db, admin["tenant_id"], str(user_id))
+    return _with_duplicates(db, admin["tenant_id"], family, user_id)
 
 
 @router.put("/admin/family/{party_id}", status_code=status.HTTP_200_OK)
@@ -158,7 +172,8 @@ def hide(party_id: int, admin: Admin, db: Db) -> dict[str, str]:
 @router.get("/admin/family-requests")
 def family_requests(admin: Admin, db: Db) -> dict[str, Any]:
     """The people members added, changed or removed, waiting for approval."""
-    return service.family_requests(db, admin["tenant_id"])
+    found = service.family_requests(db, admin["tenant_id"])
+    return duplicates.add_to_requests(db, admin["tenant_id"], found)
 
 
 @router.post("/admin/family-requests/{party_id}/approve")

@@ -26,6 +26,9 @@ def _postcode(value: str) -> str:
     return value
 
 
+Phone = Annotated[str, AfterValidator(_phone)]
+
+
 class Address(BaseModel):
     line: Text
     city: CityKey
@@ -35,7 +38,7 @@ class Address(BaseModel):
 class Details(BaseModel):
     """What is stored about a person, and which of it members may see."""
 
-    mobile: Annotated[str, AfterValidator(_phone)] | None = None
+    mobile: Phone | None = None
     email: EmailStr | None = None
     address: Address | None = None
     is_listed: bool = False
@@ -70,6 +73,8 @@ class FamilyMemberDetails(Details):
 
 class NewFamilyMember(FamilyMemberDetails):
     relationship: Literal["husband", "wife", "child"]
+    # A member who gives no mobile or email for an adult has to say so.
+    has_no_contact: bool = False
 
 
 class LinkedFamilyMember(BaseModel):

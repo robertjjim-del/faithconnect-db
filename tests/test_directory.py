@@ -1,30 +1,20 @@
 """The family directory, tested on the tables in schema.sql."""
 
-import re
 from datetime import date, timedelta
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from app.db.session import SessionLocal, engine
 from app.main import app
-from tests.test_auth_security import TENANT_ID, add_second_church, add_user, login
+from tests.test_auth_security import (  # noqa: F401
+    TENANT_ID,
+    add_second_church,
+    add_user,
+    db,
+    login,
+)
 
-SCHEMA = (Path(__file__).parents[1] / "schema.sql").read_text(encoding="utf-8")
-# Settings and commands that belong to pg_dump and psql, not to the tables.
-SCHEMA = re.sub(r"(?m)^(SET |SELECT pg_catalog|CREATE SCHEMA|COMMENT ON SCHEMA|\\).*$", "", SCHEMA)
-LOOKUPS = """
-INSERT INTO ref_status VALUES (1, 'Active'), (3, 'Pending');
-INSERT INTO ref_role VALUES (1, 'Pastor'), (26, 'Platform Admin'), (27, 'Member');
-INSERT INTO ref_partytype VALUES (1, 'Church'), (14, 'Individual');
-INSERT INTO ref_relationshiptype VALUES (3, 'Branch Of'), (19, 'Wife Of'), (20, 'Child Of');
-INSERT INTO partycontacttype VALUES (1, 'Email'), (3, 'Mobile');
-INSERT INTO country_lookup VALUES ('UK', 'United Kingdom');
-INSERT INTO state_lookup VALUES ('LND', 'London', 'UK');
-INSERT INTO city_lookup VALUES ('LON', 'UK', 'LND', 'London');
-"""
 ADDRESS = {"line": "12 Example Street", "city": "LON|UK|LND", "postcode": "ab1 2cd"}
 SHOWN = "12 Example Street, London AB1 2CD"
 AGREED = {"is_listed": True, "how_agreed": "In person", "agreed_date": "2026-12-20"}
@@ -37,23 +27,6 @@ MARIA = {
     "relationship": "child", "first_name": "Maria", "last_name": "Fernandes",
     "is_under_18": True, "mobile": "07700 900111", "show_mobile": True, **AGREED,
 }
-
-
-@pytest.fixture
-def db():
-    with engine.begin() as conn:
-        conn.exec_driver_sql(SCHEMA)
-        conn.execute(text(LOOKUPS))
-        conn.execute(
-            text("INSERT INTO tenant (tenantid, tenantname, slug) VALUES (:id, 'Grace', 'grace')"),
-            {"id": TENANT_ID},
-        )
-    try:
-        with SessionLocal() as session:
-            yield session
-    finally:
-        with engine.begin() as conn:
-            conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
 
 
 class Person:
@@ -456,7 +429,8 @@ def test_approving_someone_who_has_a_login(church):
     church.joseph.list_me()
     church.grace.list_me(mobile="07700 900163")
     church.ask(church.joseph, MARIA)
-    church.ask(church.joseph, {**ANITA, "first_name": "Grace", "email": "Grace@x.org"})
+    church.ask(church.joseph, {**ANITA, "first_name": "Grace", "last_name": "Okafor",
+                              "email": "Grace@x.org"})
     assert church.requests()["Grace"]["suggested_user_id"] == church.grace.id
     # Refused, and the request is still there.
     church.approve("Grace", login=church.joseph, expect=409)
@@ -465,7 +439,7 @@ def test_approving_someone_who_has_a_login(church):
     # Her own choices count, not what Joseph entered.
     assert [(a["name"], a["mobile"]) for a in page["adults"]] == [
         ("Joseph Fernandes", None), ("Grace Okafor", None)]
-    assert "Grace Fernandes" not in church.grace.names()
+    assert church.grace.names().count("Grace Okafor") == 1
     church.approve("Maria")
     assert [c["name"] for c in church.grace("GET", "/directory/me")["children"]] == ["Maria"]
     # Now the family is hers as well.
@@ -608,9 +582,13 @@ def test_an_admin_finds_the_family_of_someone_without_a_login(church, db):
     anita = Person(client, db, "anita@x.org", "Anita", "Fernandes")
     family = church.admin("GET", f"/admin/members/{anita.id}/family")
     assert family["members"] == []
-    assert [(p["name"], p["relationship"], p["family_of"]) for p in family["same_name"]] == [
-        ("Anita Fernandes", "wife", "Joseph Fernandes")]
-    assert church.admin("GET", f"/admin/members/{church.joseph.id}/family")["same_name"] == []
+    [pair] = family["duplicates"]
+    assert (pair["a"]["username"], pair["strength"]) == ("anita@x.org", "possible")
+    assert (pair["b"]["name"], pair["b"]["relationship"], pair["b"]["family_of"]) == (
+        "Anita Fernandes", "wife", "Joseph Fernandes")
+    # It is shown from her husband's side as well.
+    [pair] = church.admin("GET", f"/admin/members/{church.joseph.id}/family")["duplicates"]
+    assert (pair["a"]["family_of"], pair["b"]["username"]) == ("Joseph Fernandes", "anita@x.org")
     add_second_church(db)
     other = Person.__new__(Person)
     other.client = client

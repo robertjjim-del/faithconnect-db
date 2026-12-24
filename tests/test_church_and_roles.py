@@ -186,4 +186,4 @@ def test_home_summary(admin):
     give(admin, "Joseph Fernandes")
     give(admin, "Joseph Fernandes", role_id=10)
     give(admin, "Grace Okafor")
-    assert admin("GET", "/admin/home") == {"coming": [], "serving": 2, "checks": []}
+    assert admin("GET", "/admin/home") == {"coming": [], "serving": 2, "checks": [], "duplicates": 0}

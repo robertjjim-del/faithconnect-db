@@ -9,7 +9,6 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin
 from app.core.logger import get_logger
 from app.core.rate_limit import (
     login_by_address,
@@ -18,7 +17,6 @@ from app.core.rate_limit import (
     reset_email_by_user,
 )
 from app.db.session import get_db
-from app.schemas.auth import RegisterRequest
 from app.services.auth_service import AccountDisabledError, AuthService
 from app.services.email import can_send_email
 from app.services.password_reset import (
@@ -82,58 +80,8 @@ class MessageResponse(BaseModel):
 
 
 # ==============================================================================
-# Registration & Login Endpoints
+# Login Endpoint
 # ==============================================================================
-@router.post("/register", status_code=status.HTTP_201_CREATED)
-def register(
-    request: RegisterRequest,
-    admin_user: dict = Depends(require_admin),
-    db: Session = Depends(get_db),
-):
-    """Register a new user account via AuthService. Admins only.
-
-    What it does:
-        Delegates user creation (hashing, duplicate checks, persistence) to
-        `AuthService.register` and returns only safe public identifiers. The new
-        user joins the admin's own church as an ordinary member. The church comes
-        from the admin's membership in the database, never from the request.
-
-    Usage:
-        POST /register
-        Header: Authorization: Bearer <admin token from /login>
-        Body: {"username": "...", "password": "...", "firstname": "...", "lastname": "..."}
-        To create the first admin, run `python -m app.create_admin`.
-    """
-    logger.info(
-        "Register endpoint called for username=%s by admin userid=%s",
-        request.username,
-        admin_user["user_id"],
-    )
-    service = AuthService(db)
-
-    try:
-        user = service.register(
-            request,
-            tenant_id=admin_user["tenant_id"],
-            created_by=admin_user["user_id"],
-        )
-        return {
-            "message": "Register Success",
-            "user": {
-                "userid": user.userid,
-                "username": user.username,
-            },
-            "tenant_id": admin_user["tenant_id"],
-            "tenant_name": admin_user["tenant_name"],
-        }
-    except ValueError as exc:
-        logger.warning("Registration failed for username=%s: %s", request.username, exc)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
-
-
 @router.post("/login")
 def login(
     payload: LoginRequest,

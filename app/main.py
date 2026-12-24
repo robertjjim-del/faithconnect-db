@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
 # Route modules for tenant/admin operations and authentication/login flows.
-from app.api import church, directory, members, rota, serving, tenants
+from app.api import church, directory, duplicates, members, rota, serving, tenants
 from app.api.auth import router as auth_router
 
 # Shared application logger configured in app/core/logger.py.
@@ -26,6 +26,7 @@ app.include_router(tenants.router)
 app.include_router(auth_router)
 app.include_router(members.router)
 app.include_router(directory.router)
+app.include_router(duplicates.router)
 app.include_router(rota.router)
 app.include_router(church.router)
 app.include_router(serving.router)
