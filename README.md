@@ -4,10 +4,10 @@ PostgreSQL database schema, lookup entities, and table documentation for **Faith
 
 ## Schema Overview
 
-The `public` schema contains **33 tables** grouped into five functional domains:
+The `public` schema contains **34 tables** grouped into five functional domains:
 
 - **Tenant & Access Control (`tenant`, `user_tenants`, `userapp`, `password_reset_tokens`, `userpartymapping`)** — Multi-tenant isolation, system accounts, and role-based access mappings.
-- **Party, Relationships & Faith Profiles (`party`, `partyrelationship`, `party_religiousprofile`, `partyroleassignment`, `partymode_of_contact`, `ref_partytype`, `ref_relationshiptype`, `ref_role`, `ref_religion`, `religious_denomination`, `partycontacttype`, `ref_status`)** — Organizations, faith bodies, trusts, charities, individuals, hierarchies, roles, contact endpoints, and lifecycle statuses.
+- **Party, Relationships & Faith Profiles (`party`, `partyrelationship`, `party_religiousprofile`, `partyroleassignment`, `partymode_of_contact`, `party_directorychoice`, `ref_partytype`, `ref_relationshiptype`, `ref_role`, `ref_religion`, `religious_denomination`, `partycontacttype`, `ref_status`)** — Organizations, faith bodies, trusts, charities, individuals, hierarchies, roles, contact endpoints, and lifecycle statuses.
 - **Services, Schedules & Rota Assignments (`partyservice`, `partyserviceschedule`, `activitiesassignment`, `activityassignment_individual`, `ref_servicetype`, `ref_dayofweek`, `ref_timeslot`, `ref_activitytype`)** — Recurring services, weekly schedules, time slots, activity slots, and individual rota/volunteer assignments.
 - **Compliance & Vetting (`individual_compliance`, `ref_compliancechecktype`, `ref_individual_compliancecheck`)** — Vetting checks (DBS, safeguarding, right to work) and check levels tied to role assignments.
 - **Locations & Addresses (`address`, `pincode_lookup`, `city_lookup`, `state_lookup`, `country_lookup`)** — Country, state/region, city, postcode/pincode lookups, and physical addresses.
@@ -22,7 +22,8 @@ The `public` schema contains **33 tables** grouped into five functional domains:
 4. **Compliance & Safeguarding Tracking (`partyroleassignment` -> `individual_compliance`)** — Track vetting checks (`DBS`, `Safeguarding Training`, `Right to Work`) per role assignment with `issuedate`, `expirydate`, `issuingauthority`, `checkleveld`, and `statusid`.
 5. **Service Scheduling & Volunteer Rota (`partyservice` -> `partyserviceschedule` -> `activitiesassignment` -> `activityassignment_individual`)** — Define recurring services, weekly schedules (`ref_dayofweek` + `ref_timeslot`), activity slots (`ref_activitytype`), and individual assignments by `assignmentdate`.
 6. **App Login & Role-Based Permissions (`userapp` -> `userpartymapping` + `ref_role`)** — Map authenticated users (`userapp`) to `party` records with a role. `ref_role` is the only role table.
-7. **UI Dropdown & Reference Data Rule** — Drive dropdowns and status badges dynamically from `ref_*` and `*_lookup` tables rather than hardcoding enum values in frontend code.
+7. **Family Directory (`party` -> `partyrelationship` + `party_directorychoice`)** — Each family member has a `party` record (type Individual), with or without a login. "Wife Of" and "Child Of" links read from `child_party` to `parent_party`, with one "Child Of" row per parent. Only people with `islisted` true may be shown. Show an address only when every adult in the family has `showaddress` true, and only the `directoryname` (first name) of anyone with `isunder18` true. Do not list anyone whose `isunder18` is empty.
+8. **UI Dropdown & Reference Data Rule** — Drive dropdowns and status badges dynamically from `ref_*` and `*_lookup` tables rather than hardcoding enum values in frontend code.
 
 ---
 
@@ -83,6 +84,7 @@ erDiagram
     PARTY ||--o{ PARTYROLEASSIGNMENT : assigned_to
     REF_ROLE ||--o{ PARTYROLEASSIGNMENT : defines_role
     PARTY ||--o{ PARTYMODE_OF_CONTACT : has_contact
+    PARTY ||--o| PARTY_DIRECTORYCHOICE : agreed_to_show
     PARTYCONTACTTYPE ||--o{ PARTYMODE_OF_CONTACT : categorizes_contact
 ```
 ### 3. Services, Schedules & Rota Assignments
@@ -118,7 +120,7 @@ erDiagram
     PARTY ||--o{ ADDRESS : has_address
 ```
 
-## Complete Table Reference (33 Tables)
+## Complete Table Reference (34 Tables)
 
 | Domain | Table | Purpose |
 | :--- | :--- | :--- |
@@ -132,6 +134,7 @@ erDiagram
 | Party & Faith | `partyrelationship` | Parent-child party relationships with effective date ranges (`validfromdate`, `validtodate`). |
 | Party & Faith | `partyroleassignment` | Role assignments for parties over a date range (`startdate`, `enddate`). |
 | Party & Faith | `partymode_of_contact` | Contact values (email, phone, mobile, website, social) and primary flag. |
+| Party & Faith | `party_directorychoice` | What each person agreed to show in the family directory, who agreed and when. No row means not listed. |
 | Party & Faith | `ref_partytype` | Lookup of party classifications (Church, Mosque, Temple, Charity, Trust, Diocese, Individual). |
 | Party & Faith | `ref_relationshiptype` | Lookup of relationship types (Belongs to, Under Authority Of, Branch Of, Affiliated With). |
 | Party & Faith | `ref_role` | Lookup of organizational, ministry, and governance roles. |

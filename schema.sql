@@ -210,7 +210,8 @@ CREATE TABLE public.party (
     partyname character varying,
     partytypeid integer NOT NULL,
     operation_status integer NOT NULL,
-    tenantid uuid
+    tenantid uuid,
+    isunder18 boolean
 );
 
 
@@ -219,6 +220,26 @@ CREATE TABLE public.party (
 --
 
 COMMENT ON TABLE public.party IS 'Core entity table storing organizations, faith bodies, trusts, charities, and individuals.';
+
+
+--
+-- Name: party_directorychoice; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.party_directorychoice (
+    partyid integer NOT NULL,
+    directoryname character varying,
+    islisted boolean DEFAULT false NOT NULL,
+    showmobile boolean DEFAULT false NOT NULL,
+    showemail boolean DEFAULT false NOT NULL,
+    showaddress boolean DEFAULT false NOT NULL,
+    agreedby_partyid integer,
+    agreeddate date,
+    howagreed character varying,
+    recordedby_userid uuid,
+    updateddate timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT party_directorychoice_agreement_check CHECK (((NOT islisted) OR ((agreedby_partyid IS NOT NULL) AND (agreeddate IS NOT NULL))))
+);
 
 
 --
@@ -913,6 +934,14 @@ ALTER TABLE ONLY public.individual_compliance
 
 
 --
+-- Name: party_directorychoice party_directorychoice_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_directorychoice
+    ADD CONSTRAINT party_directorychoice_pkey PRIMARY KEY (partyid);
+
+
+--
 -- Name: party party_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1310,6 +1339,30 @@ ALTER TABLE ONLY public.individual_compliance
 
 
 --
+-- Name: party_directorychoice party_directorychoice_agreedby_partyid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_directorychoice
+    ADD CONSTRAINT party_directorychoice_agreedby_partyid_fkey FOREIGN KEY (agreedby_partyid) REFERENCES public.party(partyid) ON UPDATE RESTRICT ON DELETE RESTRICT;
+
+
+--
+-- Name: party_directorychoice party_directorychoice_partyid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_directorychoice
+    ADD CONSTRAINT party_directorychoice_partyid_fkey FOREIGN KEY (partyid) REFERENCES public.party(partyid) ON UPDATE RESTRICT ON DELETE CASCADE;
+
+
+--
+-- Name: party_directorychoice party_directorychoice_recordedby_userid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_directorychoice
+    ADD CONSTRAINT party_directorychoice_recordedby_userid_fkey FOREIGN KEY (recordedby_userid) REFERENCES public.userapp(userid) ON UPDATE RESTRICT ON DELETE SET NULL;
+
+
+--
 -- Name: party party_operation_status_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1574,6 +1627,12 @@ ALTER TABLE public.individual_compliance ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.party ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: party_directorychoice; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_directorychoice ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: party_religiousprofile; Type: ROW SECURITY; Schema: public; Owner: -
