@@ -34,7 +34,7 @@ class Invite(BaseModel):
     """A login for someone who has a person record already."""
 
     email: EmailStr
-    # Needed only where the app cannot send email.
+    # Needed unless new members get a link by email.
     password: Annotated[str, StringConstraints(min_length=8, max_length=128)] | None = None
 
 

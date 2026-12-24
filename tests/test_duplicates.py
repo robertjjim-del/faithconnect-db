@@ -162,8 +162,13 @@ def test_deciding_later(c):
     c.admin("DELETE", f"/admin/login-requests/{waiting['request_id']}", expect=404)
 
 
-def test_a_new_member_chooses_their_own_password(c, mail):  # noqa: F811
-    assert c.admin("GET", "/register/options") == {"can_send_email": True}
+@pytest.fixture
+def by_email(monkeypatch):
+    monkeypatch.setenv("INVITE_BY_EMAIL", "true")
+
+
+def test_a_new_member_can_choose_their_own_password(c, mail, by_email):  # noqa: F811
+    assert c.admin("GET", "/register/options") == {"invites_by_email": True}
     assert "email address" in c.register(username="anita", password=None, expect=409)
     assert c.register(password=None)["emailed"] is True
     [message] = mail.sent
@@ -174,16 +179,21 @@ def test_a_new_member_chooses_their_own_password(c, mail):  # noqa: F811
     assert c.sign_in("anita@example.com", "chosen-by-me")("GET", "/directory/me")
 
 
-def test_a_password_is_needed_where_the_app_cannot_send_email(c, monkeypatch):
+def test_the_admin_types_the_password_and_no_email_is_sent(c, mail, monkeypatch):  # noqa: F811
+    assert c.admin("GET", "/register/options") == {"invites_by_email": False}
+    assert "enter a password" in c.register(password=None, expect=409)
+    assert c.register()["status"] == "created"
+    assert mail.sent == []
+    assert c.sign_in("anita@example.com")("GET", "/directory/me")
+    # Asking for links makes no difference where the app cannot send email.
+    monkeypatch.setenv("INVITE_BY_EMAIL", "true")
     monkeypatch.setenv("RENDER", "true")
     monkeypatch.delenv("SMTP_HOST", raising=False)
-    assert c.admin("GET", "/register/options") == {"can_send_email": False}
-    assert "temporary password" in c.register(password=None, expect=409)
-    assert c.register()["status"] == "created"
+    assert c.admin("GET", "/register/options") == {"invites_by_email": False}
 
 
 # --- Invite to app ---
-def test_inviting_someone_from_their_record(c, mail):  # noqa: F811
+def test_inviting_someone_from_their_record(c, mail, by_email):  # noqa: F811
     family = c.church.add(c.joseph, {**ANITA, **NAMES_ONLY})
     anita = family["members"][0]["party_id"]
     assert [p["name"] for p in c.admin("GET", "/admin/people-without-login")] == ["Anita Fernandes"]

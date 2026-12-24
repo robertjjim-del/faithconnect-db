@@ -57,6 +57,15 @@ def can_send_email() -> bool:
     return bool((os.getenv("SMTP_HOST") or "").strip()) or not os.getenv("RENDER")
 
 
+def invites_by_email() -> bool:
+    """Whether new members get a link to choose their password.
+
+    Off unless INVITE_BY_EMAIL is true: the admin then types a password for them.
+    """
+    wanted = (os.getenv("INVITE_BY_EMAIL") or "").strip().lower() == "true"
+    return wanted and can_send_email()
+
+
 def send_password_reset_email(to_email: str, reset_url: str, ttl_minutes: int) -> None:
     """Send a password-reset link to `to_email` over encrypted SMTP.
 

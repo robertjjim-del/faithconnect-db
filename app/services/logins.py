@@ -20,7 +20,7 @@ from app.schemas.auth import RegisterRequest
 from app.schemas.duplicates import Invite, NewLogin
 from app.services import directory, duplicates
 from app.services.auth_service import AuthService
-from app.services.email import can_send_email
+from app.services.email import invites_by_email
 from app.services.errors import RefusedError
 from app.services.matching import FAMILY, Identity
 from app.services.password_reset import invite as invitation
@@ -116,8 +116,8 @@ def _refuse_without_password(username: str, password: str | None) -> None:
     """A password can be left out only if a link can reach the member."""
     if password:
         return
-    if not can_send_email():
-        raise RefusedError("The app can't send emails yet, so please enter a temporary password.")
+    if not invites_by_email():
+        raise RefusedError("Please enter a password for the member.")
     try:
         TypeAdapter(EmailStr).validate_python(username)
     except ValidationError as exc:

@@ -205,7 +205,7 @@ Someone can be added to a family first and get a login later. So that they are n
 - **Merging** keeps the older record. The family, roles, checks and rota move to it, and `party_merge` says who merged them. If both have a login, the admin chooses one and the other is deactivated. A merge can't be undone in the app, and it never shows more in the directory than was agreed.
 - **Invite to app**, on a person's record, creates a login that is connected from the start. People without a login are under **Members**, **No login**.
 - Someone whose details were entered by others is asked to check them when they first sign in (`needsconfirming` in `party_directorychoice`). From then on, only they can change them.
-- New members get an email with a link, which works for 7 days, to choose their password. Where the app can't send email, the admin enters a temporary password instead.
+- The admin types a temporary password for each new member and shares it with them. To email new members a link to choose their own password instead, which works for 7 days, set `INVITE_BY_EMAIL=true` in `.env`, together with the mail settings under Password Reset.
 
 ## Services and Rotas
 

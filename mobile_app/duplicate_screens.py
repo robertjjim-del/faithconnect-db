@@ -188,13 +188,12 @@ class DuplicateScreens:
         if waiting:
             self.first.value, self.last.value = waiting["firstname"], waiting["lastname"]
             self.email.value, self.mobile.value = waiting["username"], waiting["mobile"] or ""
-        # Where the app can send email, new members choose their own password.
-        self.password.visible = not options["can_send_email"]
+        self.password.visible = not options["invites_by_email"]
         self.password_note.value = (
             "They get an email with a link to choose their own password."
-            if options["can_send_email"] else
-            "The app can't send emails yet, so please share this password with the member. They "
-            "sign in with their email and this password."
+            if options["invites_by_email"] else
+            "No email is sent. Please share the email and password with the member, so that they "
+            "can sign in."
         )
         self._show_form()
 
@@ -608,7 +607,7 @@ class DuplicateScreens:
         email = text_field(f"{first_name}’s email", record["email"],
                            keyboard_type=ft.KeyboardType.EMAIL)
         password = self._password_field()
-        password.visible = not options["can_send_email"]
+        password.visible = not options["invites_by_email"]
 
         def invite(_e):
             address = (email.value or "").strip()
@@ -637,13 +636,13 @@ class DuplicateScreens:
             note(
                 f"We email {first_name} a link to choose a password. The login is connected to "
                 "this record."
-                if options["can_send_email"] else
-                "The app can't send emails yet, so choose a temporary password and share it with "
-                f"{first_name}. The login is connected to this record."
+                if options["invites_by_email"] else
+                f"Choose a temporary password and share it with {first_name}. No email is sent. "
+                "The login is connected to this record."
             ),
             email, password,
             primary_button(
-                "Send invite" if options["can_send_email"] else "Create login",
+                "Send invite" if options["invites_by_email"] else "Create login",
                 self.in_background(invite),
             ),
         ]

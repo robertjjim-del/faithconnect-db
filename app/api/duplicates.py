@@ -14,7 +14,7 @@ from app.core.logger import get_logger
 from app.db.session import get_db
 from app.schemas.duplicates import Invite, Merge, NewLogin, Pair
 from app.services import duplicates, logins
-from app.services.email import can_send_email
+from app.services.email import invites_by_email
 
 router = APIRouter(tags=["duplicates"])
 logger = get_logger("app.api.duplicates")
@@ -26,8 +26,8 @@ Db = Annotated[Session, Depends(get_db)]
 # --- New logins ---
 @router.get("/register/options")
 def options(_admin: Admin) -> dict[str, bool]:
-    """Whether new members can get a link by email. If not, a password is needed."""
-    return {"can_send_email": can_send_email()}
+    """Whether new members can get a link by email. If not, the admin enters a password."""
+    return {"invites_by_email": invites_by_email()}
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
