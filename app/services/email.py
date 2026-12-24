@@ -48,6 +48,15 @@ def _parse_smtp_port() -> int:
     return port
 
 
+def can_send_email() -> bool:
+    """Return False on Render without a mail server.
+
+    On your own computer the link goes to the log instead, but the log of a
+    hosted service is no place for a link that signs someone in.
+    """
+    return bool((os.getenv("SMTP_HOST") or "").strip()) or not os.getenv("RENDER")
+
+
 def send_password_reset_email(to_email: str, reset_url: str, ttl_minutes: int) -> None:
     """Send a password-reset link to `to_email` over encrypted SMTP.
 

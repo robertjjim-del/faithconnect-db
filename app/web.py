@@ -66,8 +66,5 @@ app.mount("/", flet_fastapi.app(mobile_app.main, app_name="FaithConnect", app_sh
 
 
 if __name__ == "__main__":
-    # Without a mail server, reset links would be written to the log instead.
-    if not os.getenv("SMTP_HOST"):
-        sys.exit("SMTP_HOST is missing. Add the email settings before starting the service.")
     # No access log, because it would record the password-reset links.
     uvicorn.run(app, host="0.0.0.0", port=PORT, access_log=False, proxy_headers=False)

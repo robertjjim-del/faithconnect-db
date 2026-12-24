@@ -20,6 +20,7 @@ from app.core.rate_limit import (
 from app.db.session import get_db
 from app.schemas.auth import RegisterRequest
 from app.services.auth_service import AccountDisabledError, AuthService
+from app.services.email import can_send_email
 from app.services.password_reset import (
     confirm_password_reset,
     request_password_reset,
@@ -194,6 +195,12 @@ def forgot_password(
         POST /forgot-password
         Body: {"username": "member@example.com"}
     """
+    if not can_send_email():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Password reset emails are not switched on yet. Please contact your church admin.",
+        )
+
     address = _client_address(request)
     reset_email_by_address.add(address)
     reset_email_by_user.add(payload.username.strip().lower())

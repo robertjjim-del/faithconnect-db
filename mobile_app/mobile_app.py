@@ -103,7 +103,7 @@ def main(page: ft.Page):
         when it runs in the browser. The backend limits attempts per address.
         """
         address = page.client_ip
-        return httpx.Client(timeout=10.0, headers={"X-Forwarded-For": address} if address else {})
+        return httpx.Client(timeout=30.0, headers={"X-Forwarded-For": address} if address else {})
 
     busy = Lock()
 

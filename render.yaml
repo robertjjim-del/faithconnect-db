@@ -4,7 +4,9 @@ services:
     name: faithconnect
     runtime: python
     region: frankfurt
-    plan: 0.5c-512mb
+    # Free, for trying it out. For real use, change it to 0.5c-512mb and add the email
+    # settings from the README, because the free plan sleeps and cannot send email.
+    plan: free
     branch: main
     buildCommand: pip install -r requirements.txt -r mobile_app/requirements.txt
     startCommand: python -m app.web
@@ -15,16 +17,6 @@ services:
       # Render makes this up, and nobody needs to know it.
       - key: SECRET_KEY
         generateValue: true
-      # Render asks for these when the service is created. Never write them here.
+      # Render asks for this when the service is created. Never write it here.
       - key: DATABASE_URL
-        sync: false
-      - key: SMTP_HOST
-        sync: false
-      - key: SMTP_PORT
-        sync: false
-      - key: SMTP_USERNAME
-        sync: false
-      - key: SMTP_PASSWORD
-        sync: false
-      - key: MAIL_FROM
         sync: false
