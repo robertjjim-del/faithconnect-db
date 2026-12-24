@@ -1,6 +1,6 @@
 -- Services and rotas: when a weekly service starts and stops, and when a job stops.
 --
--- Run this BEFORE the app version that has the Services and rota screens.
+-- Applied to the live database on 2026-12-24. Do not run it again.
 -- To undo it, run 2026-12-24_rota_dates_undo.sql.
 --
 -- Everything runs in one transaction, so an error leaves the database unchanged.

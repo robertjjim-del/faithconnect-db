@@ -186,7 +186,7 @@ Members open **Church directory** to search for people in their own church, and 
 
 Admins open **Services and rota** to add weekly services, the jobs each one needs, and who does each job on which date. Members see their own dates in **My rota**. The routes are in `app/api/rota.py`, the rules in `app/services/rota.py` and the screens in `mobile_app/rota_screens.py`.
 
-- Run `database/changes/2026-12-24_rota_dates.sql` before using these screens. `startdate` and `enddate` in `partyserviceschedule`, and `enddate` in `activitiesassignment`, say when a service or job starts and stops. Stopping one keeps its past rotas, and a rota from the past can't be changed.
+- `startdate` and `enddate` in `partyserviceschedule`, and `enddate` in `activitiesassignment`, say when a service or job starts and stops. Stopping one keeps its past rotas, and a rota from the past can't be changed.
 - Every service repeats weekly. A time that is not in `ref_timeslot` is added when an admin enters it.
 - Under 18s and people waiting for approval can't be chosen. Someone with two jobs at one service gets a warning.
 - Members see the names of people doing the same job on the same date, including people who are not in the directory, but no contact details.
