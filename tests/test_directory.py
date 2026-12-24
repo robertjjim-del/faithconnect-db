@@ -325,3 +325,46 @@ def test_who_gets_in(church, db):
     add_user(db, "nochurch@x.org")
     church.joseph.sign_in("nochurch@x.org")
     church.joseph("GET", "/directory", expect=403)
+
+
+def test_audit_fields_say_who_added_and_changed_what(church, db):
+    def stamps(table, party_id, changed="lastupdateddate"):
+        rows = db.execute(
+            text(f"SELECT createddate, createdby::text AS by, {changed} AS changed, "
+                 f"lastupdatedby::text AS changed_by FROM {table} WHERE partyid = :id"),
+            {"id": party_id},
+        ).all()
+        db.commit()
+        assert rows and all(row.createddate for row in rows)
+        return rows
+
+    admin, joseph = church.admin.id, church.joseph.id
+    church.add(church.joseph, ANITA)
+    anita = church.family(church.joseph)["Anita"]["party_id"]
+    tables = ("party", "address", "partymode_of_contact")
+    before = {table: stamps(table, anita) for table in tables}
+    assert {(r.by, r.changed, r.changed_by) for rows in before.values() for r in rows} == {
+        (admin, None, None)}
+    assert stamps("party_directorychoice", anita, "updateddate")[0].by == admin
+    for table in ("partyrelationship", "userpartymapping", "pincode_lookup"):
+        assert db.execute(text(f"SELECT DISTINCT createdby::text FROM {table}")).scalars().all() == [admin]
+    db.commit()
+
+    # A change keeps who added the record, and when.
+    changed = {**ANITA, "mobile": "07700 900188", "email": "new@example.com",
+               "address": {**ADDRESS, "line": "14 Example Street"}}
+    church.admin("PUT", f"/admin/family/{anita}", changed)
+    for table in tables:
+        after = stamps(table, anita)
+        assert [r.createddate for r in after] == [r.createddate for r in before[table]]
+        assert all(r.changed and (r.by, r.changed_by) == (admin, admin) for r in after)
+    assert church.family(church.joseph)["Anita"]["address"]["line"] == "14 Example Street"
+
+    # The admin created Joseph's record above, and Joseph fills it in.
+    church.joseph.list_me(mobile="07700 900142")
+    me = db.execute(text("SELECT partyid FROM userpartymapping")).scalar_one()
+    assert [(r.by, r.changed_by) for r in stamps("party", me)] == [(admin, joseph)]
+    assert [(r.by, r.changed_by) for r in stamps("partymode_of_contact", me)] == [(joseph, None)]
+    church.admin("POST", f"/admin/family/{me}/hide")
+    row = stamps("party_directorychoice", me, "updateddate")[0]
+    assert (row.by, row.changed_by) == (joseph, admin)

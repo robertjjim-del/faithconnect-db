@@ -82,7 +82,9 @@ def add_family_member(
 
 @router.delete("/admin/members/{user_id}/family/{party_id}")
 def remove_family_member(user_id: uuid.UUID, party_id: int, admin: Admin, db: Db) -> dict[str, Any]:
-    service.remove_family_member(db, admin["tenant_id"], str(user_id), party_id)
+    service.remove_family_member(
+        db, admin["tenant_id"], admin["user_id"], str(user_id), party_id
+    )
     logger.info("Family member partyid=%s removed by admin userid=%s", party_id, admin["user_id"])
     return service.admin_family(db, admin["tenant_id"], str(user_id))
 

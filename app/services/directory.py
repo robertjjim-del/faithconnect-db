@@ -11,6 +11,8 @@ and every function here keeps to them:
 
 Every function takes the church from the caller, which must pass the church from
 `require_member` or `require_admin` and never a value sent by the app.
+
+In the functions that write, `by` is the signed-in user, for the audit columns.
 """
 
 from datetime import date
@@ -164,7 +166,7 @@ def my_listing(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
 def save_my_listing(
     db: Session, tenant_id: str, user_id: str, update: ListingUpdate
 ) -> dict[str, Any]:
-    party_id = _party_for_user(db, tenant_id, user_id)
+    party_id = _party_for_user(db, tenant_id, user_id, by=user_id)
     person = _person(db, tenant_id, party_id)
     if person["isunder18"]:
         raise DirectoryRefusedError(
@@ -172,12 +174,12 @@ def save_my_listing(
         )
     if person["isunder18"] is None:
         if update.is_adult:
-            _set_under_18(db, party_id, False)
+            _set_under_18(db, party_id, False, by=user_id)
         elif update.is_listed:
             raise DirectoryRefusedError("Please confirm that you are 18 or over.")
 
     _check_shown_details(update, has_spouse=party_id in _families(db, tenant_id)[0])
-    _save_details(db, party_id, update)
+    _save_details(db, party_id, update, by=user_id)
     _save_choice(
         db, party_id, update, agreed_by=party_id, how="In the app", when=date.today(), user_id=user_id
     )
@@ -248,7 +250,7 @@ def add_family_member(
     new: NewFamilyMember | LinkedFamilyMember,
 ) -> dict[str, Any]:
     """Add a husband, wife or child to the family of one login."""
-    party_id = _party_for_user(db, tenant_id, user_id)
+    party_id = _party_for_user(db, tenant_id, user_id, by=admin_id)
     spouses, children = _families(db, tenant_id)
     spouse_id = spouses.get(party_id)
     is_child = new.relationship == "child"
@@ -261,7 +263,7 @@ def add_family_member(
     if isinstance(new, LinkedFamilyMember):
         if str(new.user_id) == str(user_id):
             raise DirectoryRefusedError("Choose another person's login.")
-        other_id = _party_for_user(db, tenant_id, str(new.user_id))
+        other_id = _party_for_user(db, tenant_id, str(new.user_id), by=admin_id)
         has_parents = any(other_id in kids for kids in children.values())
         if is_child and (
             has_parents or party_id in children.get(other_id, []) or other_id == spouse_id
@@ -281,29 +283,31 @@ def add_family_member(
                 text("DELETE FROM public.party_directorychoice WHERE partyid = :id"),
                 {"id": other_id},
             )
-        _set_under_18(db, other_id, under_18)
+        _set_under_18(db, other_id, under_18, by=admin_id)
     else:
-        other_id = _new_party(db, tenant_id, f"{new.first_name} {new.last_name}", under_18)
+        other_id = _new_party(
+            db, tenant_id, f"{new.first_name} {new.last_name}", under_18, by=admin_id
+        )
         _save_without_login(
             db, other_id, new, under_18,
             has_spouse=not is_child, parent_id=party_id, admin_id=admin_id,
         )
 
     if is_child:
-        _link(db, "Child Of", child=other_id, parent=party_id)
+        _link(db, "Child Of", child=other_id, parent=party_id, by=admin_id)
         if spouse_id is not None:
-            _link(db, "Child Of", child=other_id, parent=spouse_id)
+            _link(db, "Child Of", child=other_id, parent=spouse_id, by=admin_id)
     else:
         if new.relationship == "wife":
-            _link(db, "Wife Of", child=other_id, parent=party_id)
+            _link(db, "Wife Of", child=other_id, parent=party_id, by=admin_id)
         else:
-            _link(db, "Wife Of", child=party_id, parent=other_id)
+            _link(db, "Wife Of", child=party_id, parent=other_id, by=admin_id)
         # So that either parent can choose for the children.
         both = {*children.get(party_id, []), *children.get(other_id, [])}
         for child_id in both:
             for parent_id in (party_id, other_id):
                 if child_id not in children.get(parent_id, []):
-                    _link(db, "Child Of", child=child_id, parent=parent_id)
+                    _link(db, "Child Of", child=child_id, parent=parent_id, by=admin_id)
     db.commit()
     return admin_family(db, tenant_id, user_id)
 
@@ -325,10 +329,13 @@ def update_family_member(
     if details.is_under_18 and parent_id is None:
         raise DirectoryRefusedError("Only a child can be under 18.")
     db.execute(
-        text("UPDATE public.party SET partyname = :name WHERE partyid = :id"),
-        {"name": f"{details.first_name} {details.last_name}", "id": party_id},
+        text(
+            "UPDATE public.party SET partyname = :name, "
+            "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) WHERE partyid = :id"
+        ),
+        {"name": f"{details.first_name} {details.last_name}", "id": party_id, "by": admin_id},
     )
-    _set_under_18(db, party_id, details.is_under_18)
+    _set_under_18(db, party_id, details.is_under_18, by=admin_id)
     _save_without_login(
         db, party_id, details, details.is_under_18,
         has_spouse=any(x["kind"] == "Wife Of" and party_id in (x["parent_party"], x["child_party"])
@@ -344,14 +351,17 @@ def hide(db: Session, tenant_id: str, admin_id: str, party_id: int) -> None:
     db.execute(
         text(
             "UPDATE public.party_directorychoice SET islisted = false, "
-            "recordedby_userid = CAST(:admin_id AS uuid), updateddate = now() WHERE partyid = :id"
+            "recordedby_userid = CAST(:admin_id AS uuid), updateddate = now(), "
+            "lastupdatedby = CAST(:admin_id AS uuid) WHERE partyid = :id"
         ),
         {"id": party_id, "admin_id": admin_id},
     )
     db.commit()
 
 
-def remove_family_member(db: Session, tenant_id: str, user_id: str, party_id: int) -> None:
+def remove_family_member(
+    db: Session, tenant_id: str, admin_id: str, user_id: str, party_id: int
+) -> None:
     """Take someone out of a family.
 
     Someone without a login is deleted, because nothing else would lead to them.
@@ -382,10 +392,11 @@ def remove_family_member(db: Session, tenant_id: str, user_id: str, party_id: in
         # Children this person agreed for are hidden until another parent agrees.
         db.execute(
             text(
-                "UPDATE public.party_directorychoice SET islisted = false, agreedby_partyid = NULL "
+                "UPDATE public.party_directorychoice SET islisted = false, agreedby_partyid = NULL, "
+                "updateddate = now(), lastupdatedby = CAST(:by AS uuid) "
                 "WHERE agreedby_partyid = :id AND partyid <> :id"
             ),
-            params,
+            {**params, "by": admin_id},
         )
         for table in ("party_directorychoice", "partymode_of_contact", "address", "party"):
             try:
@@ -618,22 +629,22 @@ def _party_of_user(db: Session, tenant_id: str, user_id: str) -> int | None:
     ).scalar()
 
 
-def _party_for_user(db: Session, tenant_id: str, user_id: str) -> int:
+def _party_for_user(db: Session, tenant_id: str, user_id: str, by: str) -> int:
     """Like `_party_of_user`, but creates the person the first time."""
     # The lock stops two quick taps from creating the person twice.
     user = _user(db, tenant_id, user_id, lock=True)
     party_id = _party_of_user(db, tenant_id, user_id)
     if party_id is None:
-        party_id = _new_party(db, tenant_id, _user_name(user), under_18=None)
+        party_id = _new_party(db, tenant_id, _user_name(user), under_18=None, by=by)
         db.execute(
             text(
-                "INSERT INTO public.userpartymapping (userid, partyid, role_id) "
+                "INSERT INTO public.userpartymapping (userid, partyid, role_id, createdby) "
                 "SELECT CAST(:user_id AS uuid), :party_id, COALESCE(CAST(:role_id AS integer), "
-                "(SELECT min(roleid) FROM public.ref_role WHERE rolename = :member))"
+                "(SELECT min(roleid) FROM public.ref_role WHERE rolename = :member)), CAST(:by AS uuid)"
             ),
             {
                 "user_id": user_id, "party_id": party_id,
-                "role_id": user["role_id"], "member": MEMBER_ROLE_NAME,
+                "role_id": user["role_id"], "member": MEMBER_ROLE_NAME, "by": by,
             },
         )
     return party_id
@@ -649,34 +660,41 @@ def _login_of(db: Session, party_id: int) -> str | None:
 # ==============================================================================
 # Writing. None of these commit.
 # ==============================================================================
-def _new_party(db: Session, tenant_id: str, name: str, under_18: bool | None) -> int:
+def _new_party(
+    db: Session, tenant_id: str, name: str, under_18: bool | None, by: str
+) -> int:
     return db.execute(
         text(
-            "INSERT INTO public.party (partyname, partytypeid, operation_status, tenantid, isunder18) "
-            "SELECT :name, t.partytypeid, s.statusid, CAST(:tenant_id AS uuid), :under_18 "
+            "INSERT INTO public.party "
+            "(partyname, partytypeid, operation_status, tenantid, isunder18, createdby) "
+            "SELECT :name, t.partytypeid, s.statusid, CAST(:tenant_id AS uuid), :under_18, "
+            "CAST(:by AS uuid) "
             "FROM public.ref_partytype t, public.ref_status s "
             "WHERE t.partytypename = 'Individual' AND s.status_desc = 'Active' RETURNING partyid"
         ),
-        {"name": name, "tenant_id": tenant_id, "under_18": under_18},
+        {"name": name, "tenant_id": tenant_id, "under_18": under_18, "by": by},
     ).scalar_one()
 
 
-def _set_under_18(db: Session, party_id: int, under_18: bool) -> None:
+def _set_under_18(db: Session, party_id: int, under_18: bool, by: str) -> None:
     db.execute(
-        text("UPDATE public.party SET isunder18 = :under_18 WHERE partyid = :id"),
-        {"under_18": under_18, "id": party_id},
+        text(
+            "UPDATE public.party SET isunder18 = :under_18, "
+            "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) WHERE partyid = :id"
+        ),
+        {"under_18": under_18, "id": party_id, "by": by},
     )
 
 
-def _link(db: Session, kind: str, child: int, parent: int) -> None:
+def _link(db: Session, kind: str, child: int, parent: int, by: str) -> None:
     db.execute(
         text(
             "INSERT INTO public.partyrelationship "
-            "(relationshiptypeid, parent_party, child_party, validfromdate) "
-            "SELECT relationshiptypeid, :parent, :child, CURRENT_DATE "
+            "(relationshiptypeid, parent_party, child_party, validfromdate, createdby) "
+            "SELECT relationshiptypeid, :parent, :child, CURRENT_DATE, CAST(:by AS uuid) "
             "FROM public.ref_relationshiptype WHERE relationshiptypename = :kind"
         ),
-        {"kind": kind, "child": child, "parent": parent},
+        {"kind": kind, "child": child, "parent": parent, "by": by},
     )
 
 
@@ -716,7 +734,7 @@ def _save_without_login(
     else:
         kept = details
         _check_shown_details(kept, has_spouse)
-    _save_details(db, party_id, kept)
+    _save_details(db, party_id, kept, by=admin_id)
     _save_choice(
         db, party_id, kept,
         agreed_by=parent_id if under_18 else party_id,
@@ -727,44 +745,50 @@ def _save_without_login(
     )
 
 
-def _save_details(db: Session, party_id: int, details: Details) -> None:
+def _save_details(db: Session, party_id: int, details: Details, by: str) -> None:
     """Store the mobile, email and address. Rows that did not change are left alone."""
     stored = _details(db, party_id)
     for kind, value in (("Mobile", details.mobile), ("Email", details.email)):
-        if value == stored[kind.lower()]:
+        old_value = stored[kind.lower()]
+        if value == old_value:
             continue
-        params = {"id": party_id, "kind": kind, "value": value}
-        db.execute(
-            text(
-                "DELETE FROM public.partymode_of_contact WHERE partyid = :id AND contacttypeid IN "
-                "(SELECT contacttypeid FROM public.partycontacttype WHERE contacttype = :kind)"
-            ),
-            params,
+        of_this_kind = (
+            "WHERE partyid = :id AND contacttypeid IN "
+            "(SELECT contacttypeid FROM public.partycontacttype WHERE contacttype = :kind)"
         )
-        if value:
-            db.execute(
-                text(
-                    "INSERT INTO public.partymode_of_contact "
-                    "(partyid, contacttypeid, contactvalue, isprimary__y_n_) "
-                    "SELECT :id, contacttypeid, :value, true "
-                    "FROM public.partycontacttype WHERE contacttype = :kind"
-                ),
-                params,
+        if not value:
+            sql = f"DELETE FROM public.partymode_of_contact {of_this_kind}"
+        elif old_value:
+            # Changed in place, so that it keeps who added it and when.
+            sql = (
+                "UPDATE public.partymode_of_contact SET contactvalue = :value, "
+                f"lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) {of_this_kind}"
             )
+        else:
+            sql = (
+                "INSERT INTO public.partymode_of_contact "
+                "(partyid, contacttypeid, contactvalue, isprimary__y_n_, createdby) "
+                "SELECT :id, contacttypeid, :value, true, CAST(:by AS uuid) "
+                "FROM public.partycontacttype WHERE contacttype = :kind"
+            )
+        db.execute(text(sql), {"id": party_id, "kind": kind, "value": value, "by": by})
     address = details.address.model_dump() if details.address else None
     old = stored["address"]
     if address == (old and {key: old[key] for key in ("line", "city", "postcode")}):
         return
-    db.execute(text("DELETE FROM public.address WHERE partyid = :id"), {"id": party_id})
     if details.address:
-        _save_address(db, party_id, details.address)
+        _save_address(db, party_id, details.address, is_new=old is None, by=by)
+    else:
+        db.execute(text("DELETE FROM public.address WHERE partyid = :id"), {"id": party_id})
 
 
-def _save_address(db: Session, party_id: int, address: Address) -> None:
+def _save_address(
+    db: Session, party_id: int, address: Address, is_new: bool, by: str
+) -> None:
     city, country, state = address.city.split("|")
     params = {
         "id": party_id, "line": address.line, "postcode": address.postcode,
-        "city": city, "country": country, "state": state,
+        "city": city, "country": country, "state": state, "by": by,
     }
     known = db.execute(
         text(
@@ -778,19 +802,26 @@ def _save_address(db: Session, party_id: int, address: Address) -> None:
     # An address needs its postcode in the lookup table, which starts almost empty.
     db.execute(
         text(
-            "INSERT INTO public.pincode_lookup (pincode, statecode, citynamecode, countrycode) "
-            "VALUES (:postcode, :state, :city, :country) ON CONFLICT DO NOTHING"
+            "INSERT INTO public.pincode_lookup "
+            "(pincode, statecode, citynamecode, countrycode, createdby) "
+            "VALUES (:postcode, :state, :city, :country, CAST(:by AS uuid)) ON CONFLICT DO NOTHING"
         ),
         params,
     )
-    db.execute(
-        text(
+    if is_new:
+        sql = (
             "INSERT INTO public.address "
-            "(partyid, address1, pincode, statecode, citynamecode, countrycode) "
-            "VALUES (:id, :line, :postcode, :state, :city, :country)"
-        ),
-        params,
-    )
+            "(partyid, address1, pincode, statecode, citynamecode, countrycode, createdby) "
+            "VALUES (:id, :line, :postcode, :state, :city, :country, CAST(:by AS uuid))"
+        )
+    else:
+        # `line` already holds both parts of the old address, so address2 is emptied.
+        sql = (
+            "UPDATE public.address SET address1 = :line, address2 = NULL, pincode = :postcode, "
+            "statecode = :state, citynamecode = :city, countrycode = :country, "
+            "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) WHERE partyid = :id"
+        )
+    db.execute(text(sql), params)
 
 
 def _save_choice(
@@ -808,15 +839,18 @@ def _save_choice(
             """
             INSERT INTO public.party_directorychoice AS c
                 (partyid, directoryname, islisted, showmobile, showemail, showaddress,
-                 agreedby_partyid, agreeddate, howagreed, recordedby_userid, updateddate)
+                 agreedby_partyid, agreeddate, howagreed, recordedby_userid, updateddate,
+                 createdby, lastupdatedby)
             VALUES (:id, :shown_name, :is_listed, :show_mobile, :show_email, :show_address,
-                    :agreed_by, :when, :how, CAST(:user_id AS uuid), now())
+                    :agreed_by, :when, :how, CAST(:user_id AS uuid), now(),
+                    CAST(:user_id AS uuid), CAST(:user_id AS uuid))
             ON CONFLICT (partyid) DO UPDATE SET
                 directoryname = EXCLUDED.directoryname, islisted = EXCLUDED.islisted,
                 showmobile = EXCLUDED.showmobile, showemail = EXCLUDED.showemail,
                 showaddress = EXCLUDED.showaddress, agreedby_partyid = EXCLUDED.agreedby_partyid,
                 agreeddate = EXCLUDED.agreeddate, howagreed = EXCLUDED.howagreed,
-                recordedby_userid = EXCLUDED.recordedby_userid, updateddate = now()
+                recordedby_userid = EXCLUDED.recordedby_userid, updateddate = now(),
+                lastupdatedby = EXCLUDED.lastupdatedby
             """
         ),
         {
