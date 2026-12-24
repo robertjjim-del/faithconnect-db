@@ -1,6 +1,6 @@
 -- Audit fields: who created and last changed each record, and when.
 --
--- NOT yet applied to the live database.
+-- Applied to the live database on 2026-12-24. Do not run it again.
 -- To undo it, run 2026-12-24_audit_fields_undo.sql.
 --
 -- Everything runs in one transaction, so an error leaves the database unchanged.
