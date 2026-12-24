@@ -979,29 +979,7 @@ def _save_details(db: Session, party_id: int, details: Details, by: str) -> None
     """Store the mobile, email and address. Rows that did not change are left alone."""
     stored = _details(db, party_id)
     for kind, value in (("Mobile", details.mobile), ("Email", details.email)):
-        old_value = stored[kind.lower()]
-        if value == old_value:
-            continue
-        of_this_kind = (
-            "WHERE partyid = :id AND contacttypeid IN "
-            "(SELECT contacttypeid FROM public.partycontacttype WHERE contacttype = :kind)"
-        )
-        if not value:
-            sql = f"DELETE FROM public.partymode_of_contact {of_this_kind}"
-        elif old_value:
-            # Changed in place, so that it keeps who added it and when.
-            sql = (
-                "UPDATE public.partymode_of_contact SET contactvalue = :value, "
-                f"lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) {of_this_kind}"
-            )
-        else:
-            sql = (
-                "INSERT INTO public.partymode_of_contact "
-                "(partyid, contacttypeid, contactvalue, isprimary__y_n_, createdby) "
-                "SELECT :id, contacttypeid, :value, true, CAST(:by AS uuid) "
-                "FROM public.partycontacttype WHERE contacttype = :kind"
-            )
-        db.execute(text(sql), {"id": party_id, "kind": kind, "value": value, "by": by})
+        save_contact(db, party_id, kind, stored[kind.lower()], value, by)
     address = details.address.model_dump() if details.address else None
     old = stored["address"]
     if address == (old and {key: old[key] for key in ("line", "city", "postcode")}):
@@ -1010,6 +988,34 @@ def _save_details(db: Session, party_id: int, details: Details, by: str) -> None
         _save_address(db, party_id, details.address, is_new=old is None, by=by)
     else:
         db.execute(text("DELETE FROM public.address WHERE partyid = :id"), {"id": party_id})
+
+
+def save_contact(
+    db: Session, party_id: int, kind: str, old_value: str | None, value: str | None, by: str
+) -> None:
+    """Store one contact, such as the "Mobile". An empty value deletes it."""
+    if value == old_value:
+        return
+    of_this_kind = (
+        "WHERE partyid = :id AND contacttypeid IN "
+        "(SELECT contacttypeid FROM public.partycontacttype WHERE contacttype = :kind)"
+    )
+    if not value:
+        sql = f"DELETE FROM public.partymode_of_contact {of_this_kind}"
+    elif old_value:
+        # Changed in place, so that it keeps who added it and when.
+        sql = (
+            "UPDATE public.partymode_of_contact SET contactvalue = :value, "
+            f"lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) {of_this_kind}"
+        )
+    else:
+        sql = (
+            "INSERT INTO public.partymode_of_contact "
+            "(partyid, contacttypeid, contactvalue, isprimary__y_n_, createdby) "
+            "SELECT :id, contacttypeid, :value, true, CAST(:by AS uuid) "
+            "FROM public.partycontacttype WHERE contacttype = :kind"
+        )
+    db.execute(text(sql), {"id": party_id, "kind": kind, "value": value, "by": by})
 
 
 def _save_address(

@@ -50,7 +50,8 @@ CREATE TABLE public.activitiesassignment (
     createddate timestamp with time zone DEFAULT now(),
     createdby uuid,
     lastupdateddate timestamp with time zone,
-    lastupdatedby uuid
+    lastupdatedby uuid,
+    enddate date
 );
 
 
@@ -517,7 +518,10 @@ CREATE TABLE public.partyserviceschedule (
     createddate timestamp with time zone DEFAULT now(),
     createdby uuid,
     lastupdateddate timestamp with time zone,
-    lastupdatedby uuid
+    lastupdatedby uuid,
+    startdate date,
+    enddate date,
+    CONSTRAINT partyserviceschedule_dates_check CHECK ((enddate >= startdate))
 );
 
 

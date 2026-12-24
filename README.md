@@ -143,8 +143,8 @@ erDiagram
 | Party & Faith | `partycontacttype` | Lookup of contact methods (Email, Phone, Mobile, Website, Fax, Social Media, Postal Address). |
 | Party & Faith | `ref_status` | Lookup of lifecycle statuses (Active, Inactive, Pending, Suspended, Closed, Archived, Draft). |
 | Services & Rota | `partyservice` | Services or recurring programs offered by a party. |
-| Services & Rota | `partyserviceschedule` | Schedule entries linking a service to days of the week and time slots. |
-| Services & Rota | `activitiesassignment` | Planned activity slots tied to a party, service, and service schedule. |
+| Services & Rota | `partyserviceschedule` | Schedule entries linking a service to days of the week and time slots, with optional first and last dates. |
+| Services & Rota | `activitiesassignment` | Planned activity slots tied to a party, service, and service schedule, with an optional last date. |
 | Services & Rota | `activityassignment_individual` | Individual assignments to an activity slot on a specific `assignmentdate`. |
 | Services & Rota | `ref_servicetype` | Lookup of service types (Sunday Worship, Daily Prayer, Youth Service, Bible Study, Festival Service). |
 | Services & Rota | `ref_dayofweek` | Lookup of days of the week (Monday through Sunday). |
@@ -181,6 +181,23 @@ Members open **Church directory** to search for people in their own church, and 
 - Under 18s appear by first name only, on their parents' page, and only if a parent agreed. Their contact details are not stored.
 - A login gets its `party` record the first time its family or listing is saved. A person in two churches has one record in each.
 - Towns come from `city_lookup`. Add a row there to offer another town. Postcodes are added to `pincode_lookup` as they are entered.
+
+## Services and Rotas
+
+Admins open **Services and rota** to add weekly services, the jobs each one needs, and who does each job on which date. Members see their own dates in **My rota**. The routes are in `app/api/rota.py`, the rules in `app/services/rota.py` and the screens in `mobile_app/rota_screens.py`.
+
+- Run `database/changes/2026-12-24_rota_dates.sql` before using these screens. `startdate` and `enddate` in `partyserviceschedule`, and `enddate` in `activitiesassignment`, say when a service or job starts and stops. Stopping one keeps its past rotas, and a rota from the past can't be changed.
+- Every service repeats weekly. A time that is not in `ref_timeslot` is added when an admin enters it.
+- Under 18s and people waiting for approval can't be chosen. Someone with two jobs at one service gets a warning.
+- Members see the names of people doing the same job on the same date, including people who are not in the directory, but no contact details.
+
+## Church Details, Roles and Safeguarding Checks
+
+Only admins see these, for their own church. The routes are in `app/api/church.py` and `app/api/serving.py`.
+
+- **Church details** belong to the church's own `party` record. It is created the first time an admin saves, if it is missing.
+- **Roles** in `partyroleassignment`, such as Pastor, say how someone serves. They give no access to the app, which comes from `user_tenants`.
+- **Safeguarding checks** each belong to a role. The app works out Active, Pending or Expired from the dates, because nobody updates `statusid` when a check runs out. Certificates and certificate numbers are not stored.
 
 ## Password Reset
 

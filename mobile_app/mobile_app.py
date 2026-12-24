@@ -6,8 +6,11 @@ from urllib.parse import parse_qs, urlsplit
 import flet as ft
 import httpx
 
-from directory_screens import DirectoryScreens
-from member_screens import BLUE, INK, MUTED, NAVY, MemberScreens, summary
+from church_screens import ChurchScreens
+from directory_screens import DirectoryScreens, heading
+from member_screens import AMBER, BLUE, INK, MUTED, NAVY, MemberScreens, summary
+from rota_screens import PersonPicker, RotaScreens, services_summary
+from serving_screens import ServingScreens, checks_summary, serving_summary
 
 # On Windows desktop / local preview use http://127.0.0.1:8000
 # On a real phone on the same Wi-Fi, use http://<YOUR-PC-IP>:8000
@@ -181,6 +184,9 @@ def main(page: ft.Page):
     welcome_user_text = ft.Text("", size=16, color=MUTED)
     members_summary = ft.Text("", size=14, color=MUTED)
     requests_summary = ft.Text("", size=14, color=MUTED)
+    rota_summary = ft.Text("", size=14, color=MUTED)
+    roles_summary = ft.Text("", size=14, color=MUTED)
+    safeguarding_summary = ft.Text("", size=14, color=MUTED)
 
     def set_status(message: str, color=ft.Colors.BLUE_GREY_700):
         status_text.value = message
@@ -208,7 +214,8 @@ def main(page: ft.Page):
         floating button. Use `scroll=False` for a screen that scrolls by itself.
         """
         for screen in (auth_section, reset_view, home_view, admin_register_view,
-                       members.list_view, members.details_view, *directory.views):
+                       members.list_view, members.details_view, *directory.views,
+                       picker.view, *rota.views, *church.views, *serving.views):
             screen.visible = screen is view
         app_name.visible = title is None
         page.appbar = ft.AppBar(
@@ -250,15 +257,28 @@ def main(page: ft.Page):
     def show_home(_e=None):
         welcome_church_text.value = session["labels"]["welcome"]
         welcome_user_text.value = session["labels"]["person"]
-        for admin_card in (members_card, requests_card, admin_register_card):
-            admin_card.visible = session["is_admin"]
+        for item in admin_items:
+            item.visible = session["is_admin"]
         members_summary.value = "See who is registered"
         requests_summary.value = "Approve people added by members"
+        rota_summary.value = "Plan who does what"
+        roles_summary.value = "Record who serves as what"
+        safeguarding_summary.value = "Keep DBS and training up to date"
+        rota_summary.color = safeguarding_summary.color = MUTED
         show_screen(home_view, "FaithConnect")
         if session["is_admin"] and members.load():
             members_summary.value = summary(members.members)
             if directory.load_requests():
                 requests_summary.value = directory.requests_summary()
+            found = call_api("GET", "/admin/home")
+            if found:
+                rota_summary.value = services_summary(found["coming"])
+                rota_summary.color = (
+                    AMBER if any(s["to_fill"] for s in found["coming"]) else MUTED
+                )
+                roles_summary.value = serving_summary(found["serving"])
+                safeguarding_summary.value = checks_summary(found["checks"])
+                safeguarding_summary.color = AMBER if found["checks"] else MUTED
             page.update()
 
     def show_members(_e=None):
@@ -361,6 +381,10 @@ def main(page: ft.Page):
         on_open_family=show_family, on_open_form=show_family_form,
         on_form_closed=close_family_form,
     )
+    picker = PersonPicker(page, call_api, in_background, show_screen)
+    rota = RotaScreens(page, call_api, in_background, show_screen, show_home, picker)
+    church = ChurchScreens(page, call_api, in_background, show_screen, show_home)
+    serving = ServingScreens(page, call_api, in_background, show_screen, show_home, picker)
 
     def handle_logout(_e):
         session["token"] = None
@@ -369,7 +393,8 @@ def main(page: ft.Page):
         session["is_admin"] = False
         session["labels"] = {"welcome": "", "person": ""}
         members.clear()
-        directory.clear()
+        for screens in (directory, picker, rota, church, serving):
+            screens.clear()
         login_password.value = ""
         reg_username.value = ""
         reg_password.value = ""
@@ -706,6 +731,30 @@ def main(page: ft.Page):
         ft.Text("Create a sign-in for someone new", size=14, color=MUTED),
         show_admin_register,
     )
+    # Only admins see these, from the heading down.
+    admin_items = [
+        ft.Container(heading("For admins"), padding=ft.Padding.only(top=8)),
+        members_card,
+        requests_card,
+        home_card(
+            ft.Icons.CALENDAR_TODAY, "Services and rota", rota_summary,
+            in_background(rota.show_services),
+        ),
+        home_card(
+            ft.Icons.PERSON_OUTLINE, "Roles", roles_summary, in_background(serving.show_roles)
+        ),
+        home_card(
+            ft.Icons.VERIFIED_USER_OUTLINED, "Safeguarding checks", safeguarding_summary,
+            in_background(serving.show_checks),
+        ),
+        home_card(
+            ft.Icons.CHURCH_OUTLINED,
+            "Church details",
+            ft.Text("Contacts, address and beliefs", size=14, color=MUTED),
+            in_background(church.show_details),
+        ),
+        admin_register_card,
+    ]
 
     home_view = ft.Column(
         controls=[
@@ -731,9 +780,13 @@ def main(page: ft.Page):
                 ft.Text("Add your husband, wife or children", size=14, color=MUTED),
                 in_background(show_my_family),
             ),
-            members_card,
-            requests_card,
-            admin_register_card,
+            home_card(
+                ft.Icons.CALENDAR_TODAY,
+                "My rota",
+                ft.Text("See when you are serving", size=14, color=MUTED),
+                in_background(rota.show_my_rota),
+            ),
+            *admin_items,
             ft.Container(height=8),
             ft.OutlinedButton("Log out", icon=ft.Icons.LOGOUT, height=48, on_click=in_background(handle_logout)),
         ],
@@ -778,6 +831,10 @@ def main(page: ft.Page):
             members.list_view,
             members.details_view,
             *directory.views,
+            picker.view,
+            *rota.views,
+            *church.views,
+            *serving.views,
             admin_register_view,
             status_box,
         ],

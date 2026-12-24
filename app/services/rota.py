@@ -1,0 +1,522 @@
+"""Weekly services, the jobs at each one, and who does them on which date.
+
+- `partyservice` is a kind of service the church has, such as Sunday Worship.
+- `partyserviceschedule` is one weekly time of it. The app calls this a service.
+- `activitiesassignment` is a job at that weekly time, such as Welcome Team.
+- `activityassignment_individual` is one person doing that job on one date.
+
+Stopping a service or a job keeps the rotas from before that date.
+
+Every function takes the church from the caller, which must pass the church from
+`require_member` or `require_admin` and never a value sent by the app. In the
+functions that write, `by` is the signed-in user, for the audit columns.
+"""
+
+from collections import defaultdict
+from datetime import date, timedelta
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.schemas.rota import NewService, RotaPerson, ServiceTime
+from app.services.directory import _party_of_user
+from app.services.errors import NotFoundError, RefusedError
+from app.services.people import chosen_person, church_party_for_change
+
+WEEK = timedelta(days=7)
+# How far ahead the list of coming services goes.
+COMING = timedelta(days=28)
+DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+SERVICES_SQL = """
+    SELECT c.servicescheduleid AS id, c.serviceid, c.partyid, k.service_name AS name,
+           d.dayofweek AS day, h.starttime AS start, h.endtime AS end,
+           COALESCE(c.startdate, c.createddate::date) AS first_date, c.enddate AS last_date
+    FROM public.partyserviceschedule c
+    JOIN public.partyservice s ON s.serviceid = c.serviceid AND s.partyid = c.partyid
+    JOIN public.ref_servicetype k ON k.servicetypeid = s.servicetypeid
+    JOIN public.ref_dayofweek d ON d.dayofweeklookupid = c.dayofweeklookupid
+    JOIN public.ref_timeslot h ON h.timeslotid = c.timeslotid
+    JOIN public.party p ON p.partyid = c.partyid
+    WHERE p.tenantid = CAST(:tenant_id AS uuid)
+"""
+
+
+# ==============================================================================
+# Services
+# ==============================================================================
+def services(db: Session, tenant_id: str) -> dict[str, Any]:
+    """The weekly services, and each date in the next four weeks with its open jobs."""
+    today = date.today()
+    weekly = [
+        s for s in _services(db, tenant_id) if s["last_date"] is None or s["last_date"] >= today
+    ]
+    jobs = _jobs(db, [s["id"] for s in weekly])
+    filled = _filled(db, [s["id"] for s in weekly], today, today + COMING)
+    coming = []
+    for service in weekly:
+        day = _next_date(service, today)
+        while day <= today + COMING and _takes_place(service, day):
+            needed = [j for j in jobs[service["id"]] if _is_needed(j, day)]
+            coming.append({
+                "service_id": service["id"], "name": service["name"], "date": day,
+                "start": service["start"], "jobs": len(needed),
+                "to_fill": sum((j["id"], day) not in filled for j in needed),
+            })
+            day += WEEK
+    return {
+        "weekly": [
+            {key: s[key] for key in ("id", "name", "day", "start", "end")} for s in weekly
+        ],
+        "coming": sorted(coming, key=lambda c: (c["date"], c["start"], c["name"])),
+    }
+
+
+def options(db: Session) -> dict[str, Any]:
+    """The choices in the forms for a new service and a new job."""
+
+    def choices(table: str, key: str, name: str, order: str) -> list[dict[str, Any]]:
+        rows = db.execute(
+            text(
+                f"SELECT {key} AS id, {name} AS name FROM public.{table} "
+                f"WHERE {name} IS NOT NULL ORDER BY {order}"
+            )
+        )
+        return [dict(row) for row in rows.mappings()]
+
+    return {
+        "service_types": choices("ref_servicetype", "servicetypeid", "service_name", "service_name"),
+        "days": choices("ref_dayofweek", "dayofweeklookupid", "dayofweek", "dayofweeklookupid"),
+        "jobs": choices("ref_activitytype", "activitytypeid", "activitytype_name", "activitytype_name"),
+    }
+
+
+def add_service(db: Session, tenant_id: str, by: str, new: NewService) -> dict[str, Any]:
+    known = db.execute(
+        text(
+            "SELECT k.service_name AS name, d.dayofweek AS day "
+            "FROM public.ref_servicetype k, public.ref_dayofweek d "
+            "WHERE k.servicetypeid = :type_id AND d.dayofweeklookupid = :day_id"
+        ),
+        {"type_id": new.service_type_id, "day_id": new.day_id},
+    ).first()
+    if known is None:
+        raise RefusedError("Please choose the service and the day from the lists.")
+    # This also locks the church, so that two quick taps add one service.
+    church = church_party_for_change(db, tenant_id, by)
+    _refuse_same_time(db, tenant_id, known.name, known.day, new)
+    params = {"church": church, "type_id": new.service_type_id, "by": by}
+    service_id = db.execute(
+        text(
+            "SELECT min(serviceid) FROM public.partyservice "
+            "WHERE partyid = :church AND servicetypeid = :type_id"
+        ),
+        params,
+    ).scalar() or db.execute(
+        text(
+            "INSERT INTO public.partyservice (partyid, servicetypeid, createdby) "
+            "VALUES (:church, :type_id, CAST(:by AS uuid)) RETURNING serviceid"
+        ),
+        params,
+    ).scalar_one()
+    db.execute(
+        text(
+            "INSERT INTO public.partyserviceschedule "
+            "(serviceid, partyid, dayofweeklookupid, timeslotid, startdate, createdby) "
+            "VALUES (:service_id, :church, :day_id, :slot_id, :today, CAST(:by AS uuid))"
+        ),
+        {
+            **params, "service_id": service_id, "day_id": new.day_id,
+            "slot_id": _time_slot(db, new, by), "today": date.today(),
+        },
+    )
+    db.commit()
+    return services(db, tenant_id)
+
+
+def change_time(
+    db: Session, tenant_id: str, by: str, service_id: int, time: ServiceTime
+) -> dict[str, Any]:
+    _lock_church(db, tenant_id)
+    service = _service(db, tenant_id, service_id)
+    _refuse_same_time(db, tenant_id, service["name"], service["day"], time, service_id)
+    db.execute(
+        text(
+            "UPDATE public.partyserviceschedule SET timeslotid = :slot_id, "
+            "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) "
+            "WHERE servicescheduleid = :id"
+        ),
+        {"slot_id": _time_slot(db, time, by), "by": by, "id": service_id},
+    )
+    db.commit()
+    return services(db, tenant_id)
+
+
+def stop_service(db: Session, tenant_id: str, by: str, service_id: int) -> dict[str, Any]:
+    """Stop a weekly service from today. One that never had a rota is deleted."""
+    _lock_church(db, tenant_id)
+    service = _service(db, tenant_id, service_id)
+    today = date.today()
+    params = {"id": service_id}
+    jobs = db.execute(
+        text(
+            "SELECT activitiesassignmentid FROM public.activitiesassignment "
+            "WHERE servicescheduleid = :id"
+        ),
+        params,
+    ).scalars().all()
+    kept = [_end_job(db, job_id, today, by) for job_id in jobs]
+    if any(kept):
+        db.execute(
+            text(
+                "UPDATE public.partyserviceschedule SET enddate = :last, lastupdateddate = now(), "
+                "lastupdatedby = CAST(:by AS uuid) WHERE servicescheduleid = :id"
+            ),
+            {**params, "last": today - timedelta(days=1), "by": by},
+        )
+    else:
+        db.execute(
+            text("DELETE FROM public.partyserviceschedule WHERE servicescheduleid = :id"), params
+        )
+        db.execute(
+            text(
+                "DELETE FROM public.partyservice s WHERE s.serviceid = :service_id AND NOT EXISTS "
+                "(SELECT 1 FROM public.partyserviceschedule c WHERE c.serviceid = s.serviceid)"
+            ),
+            {"service_id": service["serviceid"]},
+        )
+    db.commit()
+    return services(db, tenant_id)
+
+
+# ==============================================================================
+# The rota of one date
+# ==============================================================================
+def rota(db: Session, tenant_id: str, service_id: int, day: date) -> dict[str, Any]:
+    service = _service(db, tenant_id, service_id)
+    if not _takes_place(service, day):
+        raise NotFoundError("This service does not take place on that date")
+    is_past = day < date.today()
+    people = defaultdict(list)
+    for row in db.execute(
+        text(
+            "SELECT i.activitiesassignmentid AS job_id, p.partyid, p.partyname "
+            "FROM public.activityassignment_individual i "
+            "JOIN public.activitiesassignment a USING (activitiesassignmentid) "
+            "JOIN public.party p ON p.partyid = i.partyid "
+            "WHERE a.servicescheduleid = :id AND i.assignmentdate = :day "
+            "ORDER BY lower(p.partyname), p.partyid"
+        ),
+        {"id": service_id, "day": day},
+    ):
+        people[row.job_id].append({"party_id": row.partyid, "name": row.partyname})
+    jobs = [
+        {"id": j["id"], "name": j["name"], "people": people[j["id"]]}
+        for j in _jobs(db, [service_id])[service_id]
+        # A job nobody did on a past date may not have existed then.
+        if people[j["id"]] or (_is_needed(j, day) and not is_past)
+    ]
+    earlier: dict[int, list[str]] = defaultdict(list)
+    for job in jobs:
+        for person in job["people"]:
+            # The jobs above this one that the same person does, for a warning.
+            person["also"] = list(earlier[person["party_id"]])
+            earlier[person["party_id"]].append(job["name"])
+    return {
+        **{key: service[key] for key in ("id", "name", "start", "end")},
+        "date": day, "is_past": is_past, "jobs": jobs,
+        "previous": day - WEEK if _takes_place(service, day - WEEK) else None,
+        "next": day + WEEK if _takes_place(service, day + WEEK) else None,
+    }
+
+
+def add_job(
+    db: Session, tenant_id: str, by: str, service_id: int, activity_type_id: int
+) -> dict[str, str]:
+    """Add a job that is needed at this service every week."""
+    _lock_church(db, tenant_id)
+    service = _service(db, tenant_id, service_id)
+    if service["last_date"] is not None:
+        raise RefusedError("This service has stopped, so jobs can't be added to it.")
+    params = {"id": service_id, "type_id": activity_type_id}
+    name = db.execute(
+        text("SELECT activitytype_name FROM public.ref_activitytype WHERE activitytypeid = :type_id"),
+        params,
+    ).scalar()
+    if name is None:
+        raise RefusedError("Please choose the job from the list.")
+    params |= {"church": service["partyid"], "kind_id": service["serviceid"], "by": by}
+    same = [j for j in _jobs(db, [service_id])[service_id] if j["name"] == name]
+    if any(j["last_date"] is None for j in same):
+        raise RefusedError(f"{name} is already on this rota. You can put several people on it.")
+    ending = [j["id"] for j in same if j["last_date"] >= date.today()]
+    if ending:
+        # It was going to stop later, so it now carries on.
+        sql = (
+            "UPDATE public.activitiesassignment SET enddate = NULL, lastupdateddate = now(), "
+            "lastupdatedby = CAST(:by AS uuid) WHERE activitiesassignmentid = :ending"
+        )
+    else:
+        sql = (
+            "INSERT INTO public.activitiesassignment "
+            "(partyid, activitytypeid, serviceid, servicescheduleid, createdby) "
+            "VALUES (:church, :type_id, :kind_id, :id, CAST(:by AS uuid))"
+        )
+    db.execute(text(sql), {**params, "ending": ending and ending[0] or None})
+    db.commit()
+    return {"message": "Saved"}
+
+
+def stop_job(db: Session, tenant_id: str, by: str, job_id: int, from_date: date) -> dict[str, str]:
+    """Stop needing a job from this date on, and take people off it after that."""
+    if from_date < date.today():
+        raise RefusedError("A rota from the past can't be changed.")
+    _job(db, tenant_id, job_id)
+    _end_job(db, job_id, from_date, by)
+    db.commit()
+    return {"message": "Saved"}
+
+
+def add_person(
+    db: Session, tenant_id: str, by: str, job_id: int, choice: RotaPerson
+) -> dict[str, str]:
+    job = _job(db, tenant_id, job_id)
+    service = _service(db, tenant_id, job["service_id"])
+    if choice.date < date.today():
+        raise RefusedError("A rota from the past can't be changed.")
+    if not (_takes_place(service, choice.date) and _is_needed(job, choice.date)):
+        raise RefusedError("This job is not needed on that date.")
+    db.execute(
+        text(
+            "INSERT INTO public.activityassignment_individual "
+            "(activitiesassignmentid, partyid, assignmentdate, createdby) "
+            "VALUES (:job_id, :party_id, :day, CAST(:by AS uuid)) ON CONFLICT DO NOTHING"
+        ),
+        {
+            "job_id": job_id, "party_id": chosen_person(db, tenant_id, choice, by),
+            "day": choice.date, "by": by,
+        },
+    )
+    db.commit()
+    return {"message": "Saved"}
+
+
+def remove_person(
+    db: Session, tenant_id: str, job_id: int, party_id: int, day: date
+) -> dict[str, str]:
+    _job(db, tenant_id, job_id)
+    if day < date.today():
+        raise RefusedError("A rota from the past can't be changed.")
+    db.execute(
+        text(
+            "DELETE FROM public.activityassignment_individual WHERE activitiesassignmentid = :job_id "
+            "AND partyid = :party_id AND assignmentdate = :day"
+        ),
+        {"job_id": job_id, "party_id": party_id, "day": day},
+    )
+    db.commit()
+    return {"message": "Saved"}
+
+
+# ==============================================================================
+# A member's own rota
+# ==============================================================================
+def my_rota(db: Session, tenant_id: str, user_id: str) -> list[dict[str, Any]]:
+    """When the member serves from today on, and the names of those doing the same job."""
+    me = _party_of_user(db, tenant_id, user_id)
+    if me is None:
+        return []
+    rows = db.execute(
+        text(
+            """
+            SELECT i.activitiesassignmentid AS job_id, i.assignmentdate AS day, i.partyid,
+                   p.partyname AS name, p.isunder18,
+                   t.activitytype_name AS job, a.servicescheduleid AS service_id
+            FROM public.activityassignment_individual i
+            JOIN public.activityassignment_individual mine
+              ON mine.activitiesassignmentid = i.activitiesassignmentid
+             AND mine.assignmentdate = i.assignmentdate AND mine.partyid = :me
+            JOIN public.activitiesassignment a
+              ON a.activitiesassignmentid = i.activitiesassignmentid
+            JOIN public.ref_activitytype t ON t.activitytypeid = a.activitytypeid
+            JOIN public.party p ON p.partyid = i.partyid
+            WHERE i.assignmentdate >= :today
+            ORDER BY lower(p.partyname), p.partyid
+            """
+        ),
+        {"me": me, "today": date.today()},
+    ).all()
+    known = {s["id"]: s for s in _services(db, tenant_id)}
+    turns: dict[tuple, dict[str, Any]] = {}
+    for row in rows:
+        service = known[row.service_id]
+        turn = turns.setdefault((row.job_id, row.day), {
+            "date": row.day, "job": row.job, "service_id": row.service_id,
+            "service": service["name"], "start": service["start"], "with": [],
+        })
+        if row.partyid != me:
+            # As in the directory, someone under 18 is shown by first name only.
+            turn["with"].append(row.name.split()[0] if row.isunder18 else row.name)
+    return sorted(turns.values(), key=lambda t: (t["date"], t["start"], t["service"], t["job"]))
+
+
+# ==============================================================================
+# Helpers. None of these commit.
+# ==============================================================================
+def _services(db: Session, tenant_id: str) -> list[dict[str, Any]]:
+    """All weekly services, Monday first, including the ones that have stopped."""
+    rows = db.execute(text(SERVICES_SQL), {"tenant_id": tenant_id}).mappings()
+    return sorted(
+        map(dict, rows), key=lambda s: (DAYS.index(s["day"]), s["start"], s["name"], s["id"])
+    )
+
+
+def _service(db: Session, tenant_id: str, service_id: int) -> dict[str, Any]:
+    row = db.execute(
+        text(f"{SERVICES_SQL} AND c.servicescheduleid = :id"),
+        {"tenant_id": tenant_id, "id": service_id},
+    ).mappings().first()
+    if row is None:
+        raise NotFoundError("Service not found")
+    return dict(row)
+
+
+def _takes_place(service: dict[str, Any], day: date) -> bool:
+    return (
+        DAYS[day.weekday()] == service["day"]
+        and day >= service["first_date"]
+        and (service["last_date"] is None or day <= service["last_date"])
+    )
+
+
+def _next_date(service: dict[str, Any], today: date) -> date:
+    start = max(today, service["first_date"])
+    return start + timedelta(days=(DAYS.index(service["day"]) - start.weekday()) % 7)
+
+
+def _jobs(db: Session, service_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+    """The jobs of each service, in the order they were added."""
+    found = defaultdict(list)
+    for row in db.execute(
+        text(
+            "SELECT a.activitiesassignmentid AS id, a.servicescheduleid AS service_id, "
+            "a.enddate AS last_date, t.activitytype_name AS name "
+            "FROM public.activitiesassignment a "
+            "JOIN public.ref_activitytype t ON t.activitytypeid = a.activitytypeid "
+            "WHERE a.servicescheduleid = ANY(:ids) ORDER BY a.activitiesassignmentid"
+        ),
+        {"ids": service_ids},
+    ).mappings():
+        found[row["service_id"]].append(dict(row))
+    return found
+
+
+def _job(db: Session, tenant_id: str, job_id: int) -> dict[str, Any]:
+    """One job, locked so that it can't be stopped while a person is added."""
+    row = db.execute(
+        text(
+            "SELECT a.activitiesassignmentid AS id, a.servicescheduleid AS service_id, "
+            "a.enddate AS last_date FROM public.activitiesassignment a "
+            "JOIN public.party p ON p.partyid = a.partyid "
+            "WHERE a.activitiesassignmentid = :id AND p.tenantid = CAST(:tenant_id AS uuid) "
+            "FOR UPDATE OF a"
+        ),
+        {"id": job_id, "tenant_id": tenant_id},
+    ).mappings().first()
+    if row is None:
+        raise NotFoundError("Job not found")
+    return dict(row)
+
+
+def _is_needed(job: dict[str, Any], day: date) -> bool:
+    return job["last_date"] is None or day <= job["last_date"]
+
+
+def _filled(db: Session, service_ids: list[int], first: date, last: date) -> set[tuple[int, date]]:
+    """The jobs and dates that have at least one person."""
+    rows = db.execute(
+        text(
+            "SELECT DISTINCT i.activitiesassignmentid, i.assignmentdate "
+            "FROM public.activityassignment_individual i "
+            "JOIN public.activitiesassignment a USING (activitiesassignmentid) "
+            "WHERE a.servicescheduleid = ANY(:ids) AND i.assignmentdate BETWEEN :first AND :last"
+        ),
+        {"ids": service_ids, "first": first, "last": last},
+    )
+    return {tuple(row) for row in rows}
+
+
+def _end_job(db: Session, job_id: int, from_date: date, by: str) -> bool:
+    """End a job before this date. Returns False if it had no rota left and was deleted."""
+    params = {"id": job_id, "from_date": from_date}
+    db.execute(
+        text(
+            "DELETE FROM public.activityassignment_individual "
+            "WHERE activitiesassignmentid = :id AND assignmentdate >= :from_date"
+        ),
+        params,
+    )
+    # Coming weeks before `from_date` still need the job, even with nobody on it yet.
+    deleted = from_date <= date.today() and db.execute(
+        text(
+            "DELETE FROM public.activitiesassignment a WHERE a.activitiesassignmentid = :id "
+            "AND NOT EXISTS (SELECT 1 FROM public.activityassignment_individual i "
+            "WHERE i.activitiesassignmentid = a.activitiesassignmentid)"
+        ),
+        params,
+    ).rowcount
+    if deleted:
+        return False
+    db.execute(
+        text(
+            "UPDATE public.activitiesassignment SET enddate = LEAST(enddate, :last), "
+            "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) "
+            "WHERE activitiesassignmentid = :id"
+        ),
+        {**params, "last": from_date - timedelta(days=1), "by": by},
+    )
+    return True
+
+
+def _lock_church(db: Session, tenant_id: str) -> None:
+    """Let one admin at a time change the services of a church."""
+    db.execute(
+        text("SELECT 1 FROM public.tenant WHERE tenantid = CAST(:id AS uuid) FOR UPDATE"),
+        {"id": tenant_id},
+    )
+
+
+def _refuse_same_time(
+    db: Session, tenant_id: str, name: str, day: str, time: ServiceTime, except_id: int | None = None
+) -> None:
+    for other in _services(db, tenant_id):
+        if (
+            other["id"] != except_id and other["last_date"] is None
+            and (other["name"], other["day"], other["start"]) == (name, day, time.start)
+        ):
+            raise RefusedError(f"{name} on {day} at {time.start} is already in the list.")
+
+
+def _time_slot(db: Session, time: ServiceTime, by: str) -> int:
+    """The row of `ref_timeslot` with these times, added if no church used them before."""
+    params = {"start": time.start, "end": time.end, "by": by}
+    find = text(
+        "SELECT min(timeslotid) FROM public.ref_timeslot WHERE starttime = :start AND endtime = :end"
+    )
+    slot_id = db.execute(find, params).scalar()
+    if slot_id is None:
+        # The numbers are not given out by the database, so only one can be added at a time.
+        db.execute(text("LOCK TABLE public.ref_timeslot IN SHARE ROW EXCLUSIVE MODE"))
+        slot_id = db.execute(find, params).scalar()
+    if slot_id is None:
+        slot_id = db.execute(
+            text(
+                "INSERT INTO public.ref_timeslot "
+                "(timeslotid, starttime, endtime, timeslotlabel, createdby) "
+                "SELECT COALESCE(max(timeslotid), 0) + 1, :start, :end, :label, CAST(:by AS uuid) "
+                "FROM public.ref_timeslot RETURNING timeslotid"
+            ),
+            {**params, "label": f"{time.start} to {time.end}"},
+        ).scalar_one()
+    return slot_id

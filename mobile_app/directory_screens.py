@@ -106,6 +106,33 @@ def primary_button(label: str, on_click) -> ft.Control:
     )
 
 
+def ask(page: ft.Page, question: str, explanation: str, on_yes, yes: str, no: str = "Cancel"):
+    """Ask a question, and call `on_yes` if the answer is yes."""
+
+    def confirmed(_e):
+        page.pop_dialog()
+        on_yes()
+
+    page.show_dialog(ft.AlertDialog(
+        modal=True,
+        title=ft.Text(question, size=20),
+        content=ft.Text(explanation),
+        actions=[
+            ft.TextButton(no, on_click=lambda _e: page.pop_dialog()),
+            ft.TextButton(yes, on_click=confirmed),
+        ],
+    ))
+
+
+def confirm_button(page: ft.Page, label: str, question: str, explanation: str, on_yes,
+                   yes: str = "", no: str = "Cancel") -> ft.Control:
+    """A red button that asks before it calls `on_yes`."""
+    return ft.TextButton(
+        label, style=ft.ButtonStyle(color=ft.Colors.RED_700),
+        on_click=lambda _e: ask(page, question, explanation, on_yes, yes or label, no),
+    )
+
+
 class SwitchRow(ft.Container):
     """A labelled switch with a line under it."""
 
@@ -830,20 +857,7 @@ class DirectoryScreens:
     def _confirm_button(self, label: str, question: str, explanation: str,
                         method: str, path: str, yes: str = "", no: str = "Cancel") -> ft.Control:
         """A red button that asks before it sends the change."""
-
-        def ask(_e):
-            self.page.show_dialog(ft.AlertDialog(
-                modal=True,
-                title=ft.Text(question, size=20),
-                content=ft.Text(explanation),
-                actions=[
-                    ft.TextButton(no, on_click=lambda _e: self.page.pop_dialog()),
-                    ft.TextButton(yes or label, on_click=confirmed),
-                ],
-            ))
-
-        def confirmed(_e):
-            self.page.pop_dialog()
-            self.in_background(self._send)(method, path)
-
-        return ft.TextButton(label, style=ft.ButtonStyle(color=ft.Colors.RED_700), on_click=ask)
+        return confirm_button(
+            self.page, label, question, explanation,
+            lambda: self.in_background(self._send)(method, path), yes, no,
+        )
