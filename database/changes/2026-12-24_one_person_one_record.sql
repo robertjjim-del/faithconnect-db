@@ -1,6 +1,6 @@
 -- One person, one record: what an admin decided about possible duplicates.
 --
--- NOT APPLIED YET. Run it before the code that uses it goes live.
+-- Applied to the live database on 2026-12-24. Do not run it again.
 -- To undo it, run 2026-12-24_one_person_one_record_undo.sql.
 --
 -- Everything runs in one transaction, so an error leaves the database unchanged.
