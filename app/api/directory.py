@@ -74,18 +74,30 @@ def request_family_member(new: NewFamilyMember, member: Member, db: Db) -> dict[
 
 
 @router.put("/directory/my-family/{party_id}")
-def change_request(
+def change_family_member(
     party_id: int, details: FamilyMemberDetails, member: Member, db: Db
 ) -> dict[str, Any]:
-    """Change someone who is still waiting for approval."""
-    return service.change_request(db, member["tenant_id"], member["user_id"], party_id, details)
+    """Change someone in the member's family. An admin approves it."""
+    family = service.change_family_member(
+        db, member["tenant_id"], member["user_id"], party_id, details
+    )
+    logger.info("Family change partyid=%s requested by userid=%s", party_id, member["user_id"])
+    return family
 
 
 @router.delete("/directory/my-family/{party_id}")
-def cancel_request(party_id: int, member: Member, db: Db) -> dict[str, Any]:
-    """Take back someone who is still waiting for approval."""
-    family = service.cancel_request(db, member["tenant_id"], member["user_id"], party_id)
-    logger.info("Family request partyid=%s cancelled by userid=%s", party_id, member["user_id"])
+def leave_family(party_id: int, member: Member, db: Db) -> dict[str, Any]:
+    """Take someone out of the member's family. For someone approved, an admin approves it."""
+    family = service.leave_family(db, member["tenant_id"], member["user_id"], party_id)
+    logger.info("Family removal partyid=%s requested by userid=%s", party_id, member["user_id"])
+    return family
+
+
+@router.delete("/directory/my-family/{party_id}/change")
+def cancel_change(party_id: int, member: Member, db: Db) -> dict[str, Any]:
+    """Take back a change or removal that is waiting for approval."""
+    family = service.cancel_change(db, member["tenant_id"], member["user_id"], party_id)
+    logger.info("Family change partyid=%s cancelled by userid=%s", party_id, member["user_id"])
     return family
 
 
@@ -99,6 +111,12 @@ def family_page(party_id: int, member: Member, db: Db) -> dict[str, Any]:
 @router.get("/admin/members/{user_id}/family")
 def admin_family(user_id: uuid.UUID, admin: Admin, db: Db) -> dict[str, Any]:
     return service.admin_family(db, admin["tenant_id"], str(user_id))
+
+
+@router.get("/admin/family/{party_id}/login")
+def family_login(party_id: int, admin: Admin, db: Db) -> dict[str, str]:
+    """The login whose family someone in the directory belongs to."""
+    return service.family_login(db, admin["tenant_id"], party_id)
 
 
 @router.post("/admin/members/{user_id}/family", status_code=status.HTTP_201_CREATED)
@@ -139,7 +157,7 @@ def hide(party_id: int, admin: Admin, db: Db) -> dict[str, str]:
 
 @router.get("/admin/family-requests")
 def family_requests(admin: Admin, db: Db) -> dict[str, Any]:
-    """The people added by members who are waiting for approval."""
+    """The people members added, changed or removed, waiting for approval."""
     return service.family_requests(db, admin["tenant_id"])
 
 

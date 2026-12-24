@@ -188,6 +188,9 @@ def main(page: ft.Page):
     roles_summary = ft.Text("", size=14, color=MUTED)
     safeguarding_summary = ft.Text("", size=14, color=MUTED)
 
+    # The family an admin is changing, and the screen they came from.
+    managed = {"user_id": None, "on_back": None}
+
     def set_status(message: str, color=ft.Colors.BLUE_GREY_700):
         status_text.value = message
         status_text.color = color
@@ -260,7 +263,7 @@ def main(page: ft.Page):
         for item in admin_items:
             item.visible = session["is_admin"]
         members_summary.value = "See who is registered"
-        requests_summary.value = "Approve people added by members"
+        requests_summary.value = "Approve changes members ask for"
         rota_summary.value = "Plan who does what"
         roles_summary.value = "Record who serves as what"
         safeguarding_summary.value = "Keep DBS and training up to date"
@@ -303,6 +306,7 @@ def main(page: ft.Page):
         show_screen(members.details_view, "Member details", on_back=show_members)
 
     def show_directory(_e=None):
+        directory.is_admin = session["is_admin"]
         show_screen(directory.search_view, "Church directory", on_back=show_home, scroll=False)
         if directory.load():
             page.update()
@@ -315,10 +319,19 @@ def main(page: ft.Page):
             show_screen(directory.listing_view, "My directory listing", on_back=show_home)
 
     def show_admin_family(_e=None):
-        if directory.load_admin_family(members.current):
-            show_screen(
-                directory.admin_family_view, "Family", on_back=lambda _e: show_member_details()
-            )
+        if directory.load_admin_family(managed["user_id"]):
+            show_screen(directory.admin_family_view, "Family", on_back=managed["on_back"])
+
+    def show_member_family(_e=None):
+        managed.update(
+            user_id=members.current and members.current["userid"],
+            on_back=lambda _e: show_member_details(),
+        )
+        show_admin_family()
+
+    def show_family_from_directory(user_id: str):
+        managed.update(user_id=user_id, on_back=show_directory)
+        show_admin_family()
 
     def show_my_family(_e=None):
         if directory.load_my_family():
@@ -374,12 +387,12 @@ def main(page: ft.Page):
 
     members = MemberScreens(
         page, call_api, in_background,
-        on_open_member=show_member_details, on_open_family=show_admin_family,
+        on_open_member=show_member_details, on_open_family=show_member_family,
     )
     directory = DirectoryScreens(
         page, call_api, in_background,
         on_open_family=show_family, on_open_form=show_family_form,
-        on_form_closed=close_family_form,
+        on_form_closed=close_family_form, on_manage_family=show_family_from_directory,
     )
     picker = PersonPicker(page, call_api, in_background, show_screen)
     rota = RotaScreens(page, call_api, in_background, show_screen, show_home, picker)

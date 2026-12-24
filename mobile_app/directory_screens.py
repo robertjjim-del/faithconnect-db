@@ -45,6 +45,45 @@ def show_date(value: str) -> str:
     return f"{date.fromisoformat(value):%d/%m/%Y}"
 
 
+def contact_rows(person: dict) -> list[tuple[str, str | None, bool]]:
+    """Each contact detail: its label, its value and whether members may see it."""
+    address = person["address"]
+    return [
+        (label, value, bool(value and person["is_listed"] and person[key]))
+        for label, value, key in (
+            ("Mobile", person["mobile"], "show_mobile"),
+            ("Email", person["email"], "show_email"),
+            ("Home address",
+             address and f"{address['line']}, {address['city_name']} {address['postcode']}",
+             "show_address"),
+        )
+    ]
+
+
+def agreement_text(person: dict) -> str:
+    if not person["is_listed"]:
+        return "Not to be listed in the directory"
+    return f"{person['how_agreed']}, {show_date(person['agreed_date'])}"
+
+
+def summary_rows(person: dict) -> list[tuple[str, str]]:
+    """Everything stored about a person, as lines that can be compared."""
+    rows = [("Name", person["name"]), ("Under 18", "Yes" if person["is_under_18"] else "No")]
+    for label, value, shown in contact_rows(person):
+        rows.append((label, value or "None"))
+        rows.append((f"Show {label.lower()}", "Yes" if shown else "No"))
+    return rows + [("Agreed", agreement_text(person))]
+
+
+def request_text(person: dict) -> str:
+    """What is waiting for an admin's approval, or nothing."""
+    if person["is_waiting"]:
+        return "waiting for approval"
+    return {
+        "change": "change waiting for approval", "remove": "removal waiting for approval",
+    }.get(person["request"], "")
+
+
 def picture(name: str, size: int) -> ft.Control:
     first, _, last = name.partition(" ")
     return avatar({"firstname": first, "lastname": last, "username": name}, size)
@@ -216,16 +255,18 @@ class DetailFields:
 
 class DirectoryScreens:
     def __init__(self, page: ft.Page, call_api, in_background,
-                 on_open_family, on_open_form, on_form_closed):
+                 on_open_family, on_open_form, on_form_closed, on_manage_family):
         self.page = page
         self.call_api = call_api
         self.in_background = in_background
         self.on_open_family = on_open_family
         self.on_open_form = on_open_form
         self.on_form_closed = on_form_closed
+        self.on_manage_family = on_manage_family
+        self.is_admin = False
         self.people: list[dict] = []
         self.family_title = ""
-        self.admin_user: dict | None = None
+        self.admin_user: str | None = None
         self.admin_family: dict = {}
         self.requests: list[dict] = []
         # Where the form goes back to: "admin_family", "my_family" or "requests".
@@ -337,12 +378,23 @@ class DirectoryScreens:
                     wrap=True, spacing=24, run_spacing=12,
                 ),
             ))
+        if self.is_admin:
+            controls.append(ft.OutlinedButton(
+                "Edit or remove family members", height=48,
+                on_click=self.in_background(lambda _e: self._manage(party_id)),
+            ))
         controls.append(ft.Text(
             "For church members only. Please don’t share these details outside the church.",
             size=14, color=MUTED, text_align=ft.TextAlign.CENTER,
         ))
         self.family_view.controls = controls
         self.on_open_family()
+
+    def _manage(self, party_id: int):
+        """Open the family that an admin found in the directory."""
+        login = self.call_api("GET", f"/admin/family/{party_id}/login")
+        if login:
+            self.on_manage_family(login["user_id"])
 
     def _adult_card(self, adult: dict) -> ft.Control:
         controls: list[ft.Control] = [
@@ -469,23 +521,23 @@ class DirectoryScreens:
         self.listing_view.controls = controls
 
     # --- An admin's view of a member's family ---
-    def load_admin_family(self, member: dict | None) -> bool:
-        if member is None:  # The session ended.
+    def load_admin_family(self, user_id: str | None) -> bool:
+        if user_id is None:  # The session ended.
             return False
-        family = self.call_api("GET", f"/admin/members/{member['userid']}/family")
+        family = self.call_api("GET", f"/admin/members/{user_id}/family")
         if family is None:
             return False
-        self.admin_user, self.admin_family = member, family
+        self.admin_user, self.admin_family = user_id, family
         self.form_parent = "admin_family"
         rows = [
             person_row(
                 m["name"],
                 f"{RELATIONSHIPS[m['relationship']]}, " + (
-                    "waiting for approval" if m["is_waiting"]
-                    else "in the directory" if m["is_listed"] else "not in the directory"
+                    request_text(m)
+                    or ("in the directory" if m["is_listed"] else "not in the directory")
                 ),
                 self.in_background(lambda _e, m=m: self._open_waiting(m["party_id"]))
-                if m["is_waiting"] else lambda _e, m=m: self._open_person(m),
+                if request_text(m) else lambda _e, m=m: self._open_person(m),
             )
             for m in family["members"]
         ]
@@ -495,6 +547,21 @@ class DirectoryScreens:
             primary_button("Add family member", lambda _e: self._open_new(family)),
             note(f"{family['name']} chooses their own details in “My directory listing”."),
         ]
+        if family["same_name"]:
+            self.admin_family_view.controls += [
+                heading("Same name in another family"),
+                ft.Column([
+                    person_row(
+                        p["name"], f"{RELATIONSHIPS[p['relationship']]} of {p['family_of']}, no app login",
+                        self.in_background(lambda _e, p=p: self._manage(p["party_id"])),
+                    )
+                    for p in family["same_name"]
+                ], spacing=0),
+                note(
+                    "If this is the same person, remove them from that family and add them again "
+                    "with their app login."
+                ),
+            ]
         return True
 
     # --- A member's own family ---
@@ -512,15 +579,15 @@ class DirectoryScreens:
             person_row(
                 m["name"],
                 f"{RELATIONSHIPS[m['relationship']]}, "
-                + ("waiting for approval" if m["is_waiting"] else "approved"),
+                + (request_text(m) or "approved"),
                 lambda _e, m=m: self._open_own(family, m),
             )
             for m in family["members"]
         ]
         self.my_family_view.controls = [
             ft.Text(
-                "Add your husband or wife and your children. A church admin checks each person "
-                "before they are added to the directory.",
+                "Add your husband or wife and your children. Tap someone to change or remove them. "
+                "A church admin approves each change.",
                 size=16, color=MUTED,
             ),
             ft.Column(rows, spacing=0) if rows else note("No family members added yet."),
@@ -529,20 +596,50 @@ class DirectoryScreens:
         return True
 
     def _open_own(self, family: dict, person: dict):
-        if person["is_waiting"]:
-            self._draw_form(family, person)
-        else:
+        path = f"/directory/my-family/{person['party_id']}"
+        if person["request"] == "remove":
             self.form_view.controls = [
-                ft.Text(person["name"], size=22, weight=ft.FontWeight.BOLD, color=INK),
-                ft.Text(f"{RELATIONSHIPS[person['relationship']]}, approved", size=16, color=MUTED),
+                *self._person_heading(person, "removal waiting for approval"),
                 note(
-                    "You choose whether a child under 18 is shown, in “My directory listing”. "
-                    "For any other change, please ask your church admin."
-                    if person["relationship"] == "child" else
-                    "To change or remove their details, please ask your church admin."
+                    "They stay in the directory with their own app login, unless they turn that "
+                    "off themselves." if person["has_login"] else
+                    "They are already hidden from the directory. Their details will be deleted "
+                    "when an admin approves."
+                ),
+                primary_button(
+                    "Keep in my family",
+                    self.in_background(lambda _e: self._send("DELETE", f"{path}/change")),
                 ),
             ]
+        elif person["has_login"]:
+            self.form_view.controls = [
+                *self._person_heading(person, "approved"),
+                note(
+                    "They have an app login, so they change their own details in “My directory "
+                    "listing”."
+                ),
+                self._ask_removal_button(person),
+            ]
+        else:
+            self._draw_form(family, person)
         self.on_open_form("Family member")
+
+    def _person_heading(self, person: dict, state: str) -> list[ft.Control]:
+        return [
+            ft.Text(person["name"], size=22, weight=ft.FontWeight.BOLD, color=INK),
+            ft.Text(f"{RELATIONSHIPS[person['relationship']]}, {state}", size=16, color=MUTED),
+        ]
+
+    def _ask_removal_button(self, person: dict) -> ft.Control:
+        return self._confirm_button(
+            "Remove from my family", f"Remove {person['name']} from your family?",
+            "A church admin approves this first. Their app login and their own listing stay as "
+            "they are."
+            if person["has_login"] else
+            "They are hidden from the directory straight away. Their details are deleted when a "
+            "church admin approves.",
+            "DELETE", f"/directory/my-family/{person['party_id']}", yes="Remove",
+        )
 
     # --- Members' requests, for an admin ---
     def load_requests(self) -> bool:
@@ -554,15 +651,16 @@ class DirectoryScreens:
         rows = [
             person_row(
                 request["name"],
-                f"{RELATIONSHIPS[request['relationship']]} of {request['family_of']}",
+                {"add": "New", "change": "Change", "remove": "Remove"}[request["kind"]]
+                + f": {request['relationship']} of {request['family_of']}",
                 lambda _e, request=request: self._open_request(request, found["accounts"]),
             )
             for request in self.requests
         ]
         self.requests_view.controls = [
             ft.Text(
-                "Members added these people to their family. Nobody else sees them until you "
-                "approve them.",
+                "Members asked for these changes to their families. New people and new details are "
+                "shown only after you approve them.",
                 size=16, color=MUTED,
             ),
             ft.Column(rows, spacing=0),
@@ -581,28 +679,19 @@ class DirectoryScreens:
                 self._open_request(request, found["accounts"])
 
     def _open_request(self, request: dict, accounts: list[dict]):
+        {"add": self._draw_new_person, "change": self._draw_change, "remove": self._draw_removal}[
+            request["kind"]
+        ](request, accounts)
+        self.on_open_form("Family request")
+
+    def _draw_new_person(self, request: dict, accounts: list[dict]):
         young = request["is_under_18"]
-        address = request["address"]
-        details = [
-            ("Mobile", request["mobile"], request["show_mobile"]),
-            ("Email", request["email"], request["show_email"]),
-            ("Home address",
-             address and f"{address['line']}, {address['city_name']} {address['postcode']}",
-             request["show_address"]),
-        ]
         rows = [
-            ft.Column([
-                note(f"{label}, {'will be shown' if shown and request['is_listed'] else 'will not be shown'}"),
-                ft.Text(value, size=16, color=INK, selectable=True),
-            ], spacing=2)
-            for label, value, shown in details if value
+            self._detail_row(f"{label}, {'will be shown' if shown else 'will not be shown'}", value)
+            for label, value, shown in contact_rows(request) if value
         ]
         if young:
             rows = [note("Under 18. Only the first name is shown, on the family’s page.")]
-        agreed = (
-            f"{request['how_agreed']}, {show_date(request['agreed_date'])}"
-            if request["is_listed"] else "Not to be listed in the directory"
-        )
         account = ft.Dropdown(
             label="Their app login",
             value=request["suggested_user_id"] or NO_LOGIN,
@@ -612,28 +701,11 @@ class DirectoryScreens:
             ],
             border_color="#8D9BB3", border_radius=8, menu_height=320, expand=True,
         )
-        path = f"/admin/family-requests/{request['party_id']}"
-
-        def approve(_e):
-            self._send("POST", f"{path}/approve", {
-                "changed_at": request["changed_at"],
-                "user_id": None if account.value == NO_LOGIN else account.value,
-            })
-
         self.form_view.controls = [
-            ft.Column([
-                ft.Text(request["name"], size=22, weight=ft.FontWeight.BOLD, color=INK),
-                ft.Text(
-                    f"{RELATIONSHIPS[request['relationship']]} of {request['family_of']}",
-                    size=16, color=MUTED,
-                ),
-                note(f"Added by {request['requested_by'] or 'a member'} "
-                     f"on {show_date(request['requested_on'][:10])}"),
-            ], spacing=4),
-            card(*rows, ft.Column([
-                note("What a parent agreed to" if young else "How they agreed"),
-                ft.Text(agreed, size=16, color=INK),
-            ], spacing=2)),
+            self._request_heading(request, "Added"),
+            card(*rows, self._detail_row(
+                "What a parent agreed to" if young else "How they agreed", agreement_text(request)
+            )),
             ft.Row([account]),
             note(
                 "If they sign in to the app themselves, choose their login. Their own details and "
@@ -642,15 +714,84 @@ class DirectoryScreens:
                 "If this child signs in to the app, choose their login. A parent then chooses "
                 "again in “My directory listing”."
             ),
-            primary_button("Approve", self.in_background(approve)),
+            *self._decision_buttons(
+                request, "Approve", "Decline", f"Decline {request['name']}?",
+                "The details entered will be deleted.",
+                login=lambda: None if account.value == NO_LOGIN else account.value,
+            ),
+        ]
+
+    def _draw_change(self, request: dict, _accounts: list[dict]):
+        """What a member wants to change, with only the lines that differ."""
+        new = {**request["new"], "name": f"{request['new']['first_name']} "
+                                         f"{request['new']['last_name']}"}
+        rows = [
+            self._detail_row(label, f"{after} (was: {before})")
+            for (label, before), (_label, after) in zip(
+                summary_rows(request), summary_rows(new), strict=True
+            )
+            if before != after
+        ]
+        self.form_view.controls = [
+            self._request_heading(request, "Change asked"),
+            card(*(rows or [note("Nothing is different from what is stored now.")])),
+            *self._decision_buttons(
+                request, "Approve change", "Decline", "Decline this change?",
+                f"{request['name']}’s details stay as they were.",
+            ),
+        ]
+
+    def _draw_removal(self, request: dict, _accounts: list[dict]):
+        self.form_view.controls = [
+            self._request_heading(request, "Removal asked"),
+            card(note(
+                "They have an app login. Approving takes them out of this family. Their login and "
+                "their own listing stay as they are."
+                if request["user_id"] else
+                "They are already hidden from the directory. Approving deletes their details and "
+                "what they agreed to."
+            )),
+            *self._decision_buttons(
+                request, "Approve removal", "Decline", "Decline this removal?",
+                f"{request['name']} stays in the family."
+                if request["user_id"] or not request["is_listed"] else
+                f"{request['name']} stays in the family and is shown in the directory again.",
+            ),
+        ]
+
+    def _detail_row(self, label: str, value: str) -> ft.Control:
+        return ft.Column(
+            [note(label), ft.Text(value, size=16, color=INK, selectable=True)], spacing=2
+        )
+
+    def _request_heading(self, request: dict, what: str) -> ft.Control:
+        return ft.Column([
+            ft.Text(request["name"], size=22, weight=ft.FontWeight.BOLD, color=INK),
+            ft.Text(
+                f"{RELATIONSHIPS[request['relationship']]} of {request['family_of']}",
+                size=16, color=MUTED,
+            ),
+            note(f"{what} by {request['requested_by'] or 'a member'} "
+                 f"on {show_date(request['requested_on'][:10])}"),
+        ], spacing=4)
+
+    def _decision_buttons(self, request: dict, yes: str, no: str, question: str,
+                          explanation: str, login=lambda: None) -> list[ft.Control]:
+        path = f"/admin/family-requests/{request['party_id']}"
+
+        def approve(_e):
+            self._send("POST", f"{path}/approve",
+                       {"changed_at": request["changed_at"], "user_id": login()})
+
+        return [
+            primary_button(yes, self.in_background(approve)),
             self._confirm_button(
-                "Decline", f"Decline {request['name']}?",
-                "The details entered will be deleted. The app does not send a message, so please "
-                f"tell {request['requested_by'] or 'the member'} why.",
+                no, question,
+                f"{explanation} The app does not send a message, so please tell "
+                f"{request['requested_by'] or 'the member'} why.",
                 "POST", f"{path}/decline",
             ),
         ]
-        self.on_open_form("Family request")
 
     # --- The form for a family member ---
     def _open_new(self, family: dict):
@@ -808,7 +949,7 @@ class DirectoryScreens:
             elif new:
                 body["relationship"] = kind.selected[0]
                 self._send("POST", "/directory/my-family" if own
-                           else f"/admin/members/{self.admin_user['userid']}/family", body)
+                           else f"/admin/members/{self.admin_user}/family", body)
             else:
                 self._send("PUT", f"/directory/my-family/{person['party_id']}" if own
                            else f"/admin/family/{person['party_id']}", body)
@@ -816,7 +957,7 @@ class DirectoryScreens:
         arrange()
         controls: list[ft.Control] = [
             ft.Text(
-                "Please ask adults before you add them. If they use the app themselves, your "
+                "Please ask adults before you add or change them. If they use the app themselves, your "
                 "admin will connect their login."
                 if own else f"{family['name']}’s family",
                 size=16, color=MUTED,
@@ -828,9 +969,16 @@ class DirectoryScreens:
             login_note, name_row, under_18, details_box, agreement,
             primary_button("Send for approval" if own else "Save family member", self.in_background(save)),
         ]
+        if own and person.get("request") == "change":
+            controls.append(ft.OutlinedButton(
+                "Cancel this change", height=48,
+                on_click=self.in_background(lambda _e: self._send(
+                    "DELETE", f"/directory/my-family/{person['party_id']}/change")),
+            ))
         if not new:
             controls.append(
-                self._confirm_button(
+                self._ask_removal_button(person) if own and not person["is_waiting"]
+                else self._confirm_button(
                     "Cancel this request", f"Cancel the request for {person['name']}?",
                     "The details you entered will be deleted.",
                     "DELETE", f"/directory/my-family/{person['party_id']}", yes="Delete",
@@ -850,7 +998,7 @@ class DirectoryScreens:
             "Their app login and their own listing stay as they are."
             if person["user_id"] else
             "Their details and what they agreed to will be deleted.",
-            "DELETE", f"/admin/members/{self.admin_user['userid']}/family/{person['party_id']}",
+            "DELETE", f"/admin/members/{self.admin_user}/family/{person['party_id']}",
             yes="Remove",
         )
 

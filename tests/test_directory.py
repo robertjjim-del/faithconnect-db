@@ -416,7 +416,7 @@ def test_nobody_added_by_a_member_is_shown_before_an_admin_approves(church, db):
                            "'Anita Fernandes'")).one() == (church.joseph.id, church.admin.id)
 
 
-def test_a_member_changes_a_request_only_while_it_waits(church):
+def test_an_admin_approves_only_what_they_looked_at(church):
     church.ask(church.joseph, ANITA)
     seen = church.requests()["Anita"]
     path = f"/directory/my-family/{seen['party_id']}"
@@ -429,14 +429,8 @@ def test_a_member_changes_a_request_only_while_it_waits(church):
     church.grace("DELETE", path, expect=404)
 
     church.approve("Anita")
-    assert "no longer waiting" in church.joseph("PUT", path, changed, expect=409)
-    assert "no longer waiting" in church.joseph("DELETE", path, expect=409)
     assert "no longer waiting" in church.admin(
         "POST", f"/admin/family-requests/{seen['party_id']}/decline", expect=409)
-    # Anita's details are her own from now on.
-    assert church.joseph("GET", "/directory/my-family")["members"] == [
-        {"party_id": seen["party_id"], "relationship": "wife", "name": "Anita Fernandes",
-         "is_waiting": False}]
 
 
 def test_a_cancelled_or_declined_request_leaves_nothing_behind(church, db):
@@ -504,3 +498,122 @@ def test_what_a_member_may_ask_for(church, db):
     path = f"/admin/family-requests/{request['party_id']}"
     other("POST", f"{path}/approve", {"changed_at": request["changed_at"]}, expect=404)
     other("POST", f"{path}/decline", expect=404)
+
+
+# --- Members change and remove people who were approved ---
+def approved_family(church):
+    church.joseph.list_me(address=ADDRESS, show_address=True)
+    church.add(church.joseph, ANITA)
+    church.add(church.joseph, MARIA)
+    family = church.joseph("GET", "/directory/my-family")["members"]
+    return {m["first_name"]: f"/directory/my-family/{m['party_id']}" for m in family}
+
+
+def test_a_change_waits_for_an_admin(church, db):
+    path = approved_family(church)["Anita"]
+    changed = {**ANITA, "last_name": "Dias", "mobile": "07700 900188", "email": "new@example.com",
+               "show_email": True, "show_address": False}
+    mine = church.joseph("PUT", path, changed)["members"][0]
+    assert (mine["name"], mine["last_name"], mine["mobile"], mine["request"]) == (
+        "Anita Fernandes", "Dias", "07700 900188", "change")
+    # Nothing new is shown. The address she took off is hidden already.
+    page = church.page()
+    assert [(a["name"], a["mobile"], a["email"]) for a in page["adults"]][1] == (
+        "Anita Fernandes", "07700 900187", None)
+    assert page["addresses"] == []
+
+    request = church.requests()["Anita"]
+    assert (request["kind"], request["mobile"], request["new"]["mobile"], request["requested_by"],
+            request["new"]["address"]["city_name"]) == (
+        "change", "07700 900187", "07700 900188", "Joseph Fernandes", "London")
+    # A second change replaces the first, and the admin has to look again.
+    church.joseph("PUT", path, {**changed, "mobile": "07700 900189"})
+    approve = f"/admin/family-requests/{request['party_id']}/approve"
+    church.admin("POST", approve, {"changed_at": request["changed_at"]}, expect=409)
+    church.approve("Anita")
+    assert church.requests() == {}
+    anita = church.page()["adults"][1]
+    assert (anita["name"], anita["mobile"], anita["email"]) == (
+        "Anita Dias", "07700 900189", "new@example.com")
+    assert church.joseph("GET", "/directory/my-family")["members"][0]["request"] is None
+
+
+def test_a_removal_hides_at_once_and_deletes_after_approval(church, db):
+    paths = approved_family(church)
+    for path in paths.values():
+        church.joseph("DELETE", path)
+    assert church.grace.names() == ["Joseph Fernandes"]
+    assert church.page()["children"] == []
+    requests = church.requests()
+    assert [r["kind"] for r in requests.values()] == ["remove", "remove"]
+
+    # Kept after all, by the member and by the admin.
+    church.joseph("DELETE", f"{paths['Maria']}/change")
+    assert "no longer waiting" in church.joseph("DELETE", f"{paths['Maria']}/change", expect=409)
+    assert church.page()["children"] == ["Maria"]
+    church.admin("POST", f"/admin/family-requests/{requests['Anita']['party_id']}/decline")
+    assert church.grace.names() == ["Anita Fernandes", "Joseph Fernandes"]
+
+    church.joseph("DELETE", paths["Anita"])
+    church.approve("Anita")
+    assert church.grace.names() == ["Joseph Fernandes"]
+    for table in ("party", "address", "partymode_of_contact", "party_directorychoice",
+                  "party_changerequest"):
+        assert db.execute(text(f"SELECT count(*) FROM {table} WHERE partyid = :id"),
+                          {"id": requests["Anita"]["party_id"]}).scalar() == 0
+    db.commit()
+    assert [m["name"] for m in church.joseph("GET", "/directory/my-family")["members"]] == [
+        "Maria Fernandes"]
+
+
+def test_removing_someone_who_has_a_login(church):
+    church.grace.list_me()
+    church.add(church.joseph, {"relationship": "wife", "user_id": church.grace.id})
+    grace = church.joseph("GET", "/directory/my-family")["members"][0]
+    assert (grace["has_login"], "mobile" in grace) == (True, False)
+    path = f"/directory/my-family/{grace['party_id']}"
+    assert "app login" in church.joseph("PUT", path, ANITA, expect=409)
+    church.joseph("DELETE", path)
+    # A husband cannot hide his wife's own listing.
+    assert church.grace.names() == ["Grace Okafor"]
+    church.approve("Grace")
+    assert church.joseph("GET", "/directory/my-family")["members"] == []
+    assert church.grace.names() == ["Grace Okafor"]
+
+
+def test_who_may_change_a_family(church, db):
+    path = approved_family(church)["Anita"]
+    church.grace("PUT", path, ANITA, expect=404)
+    church.grace("DELETE", path, expect=404)
+    church.grace("DELETE", f"{path}/change", expect=404)
+    # A mistake is shown to the member, and nothing is sent.
+    assert "how and when" in church.joseph("PUT", path, {**ANITA, "how_agreed": ""}, expect=409)
+    bad_city = {**ANITA, "address": {**ADDRESS, "city": "X|Y|Z"}}
+    assert "from the list" in church.joseph("PUT", path, bad_city, expect=409)
+    assert church.requests() == {}
+    # An admin does not need a request, and removing someone closes an open one.
+    church.joseph("PUT", path, ANITA)
+    church.admin("DELETE", f"/admin/members/{church.joseph.id}/family/{path.split('/')[-1]}")
+    assert church.requests() == {}
+
+
+def test_an_admin_finds_the_family_of_someone_without_a_login(church, db):
+    paths = approved_family(church)
+    for path in paths.values():
+        found = church.admin("GET", f"/admin/family/{path.split('/')[-1]}/login")
+        assert found == {"user_id": church.joseph.id}
+    church.joseph("GET", f"/admin/family/{path.split('/')[-1]}/login", expect=403)
+    # Anita gets a login later, which is a second record without a family.
+    client = church.joseph.client
+    anita = Person(client, db, "anita@x.org", "Anita", "Fernandes")
+    family = church.admin("GET", f"/admin/members/{anita.id}/family")
+    assert family["members"] == []
+    assert [(p["name"], p["relationship"], p["family_of"]) for p in family["same_name"]] == [
+        ("Anita Fernandes", "wife", "Joseph Fernandes")]
+    assert church.admin("GET", f"/admin/members/{church.joseph.id}/family")["same_name"] == []
+    add_second_church(db)
+    other = Person.__new__(Person)
+    other.client = client
+    other.sign_in("admin2@x.org")
+    other("GET", f"/admin/family/{path.split('/')[-1]}/login", expect=404)
+    other("POST", f"/admin/family-requests/{path.split('/')[-1]}/decline", expect=404)

@@ -252,6 +252,22 @@ COMMENT ON TABLE public.party IS 'Core entity table storing organizations, faith
 
 
 --
+-- Name: party_changerequest; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.party_changerequest (
+    partyid integer NOT NULL,
+    isremoval boolean NOT NULL,
+    details jsonb,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid,
+    CONSTRAINT party_changerequest_details_check CHECK ((isremoval = (details IS NULL)))
+);
+
+
+--
 -- Name: party_directorychoice; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1070,6 +1086,14 @@ ALTER TABLE ONLY public.individual_compliance
 
 
 --
+-- Name: party_changerequest party_changerequest_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_changerequest
+    ADD CONSTRAINT party_changerequest_pkey PRIMARY KEY (partyid);
+
+
+--
 -- Name: party_directorychoice party_directorychoice_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1475,6 +1499,14 @@ ALTER TABLE ONLY public.individual_compliance
 
 
 --
+-- Name: party_changerequest party_changerequest_partyid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_changerequest
+    ADD CONSTRAINT party_changerequest_partyid_fkey FOREIGN KEY (partyid) REFERENCES public.party(partyid) ON UPDATE RESTRICT ON DELETE CASCADE;
+
+
+--
 -- Name: party_directorychoice party_directorychoice_agreedby_partyid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1763,6 +1795,12 @@ ALTER TABLE public.individual_compliance ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.party ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: party_changerequest; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_changerequest ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: party_directorychoice; Type: ROW SECURITY; Schema: public; Owner: -

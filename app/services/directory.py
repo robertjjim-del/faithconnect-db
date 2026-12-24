@@ -11,6 +11,8 @@ and every function here keeps to them:
 - Someone added by a member has the status Pending until an admin approves them.
   Until then only their family and the admins see them, and nothing changes for
   the rest of the family.
+- A member asks an admin to change or remove someone approved. What they take off
+  the directory is hidden at once. Anything new is shown only after approval.
 
 Every function takes the church from the caller, which must pass the church from
 `require_member` or `require_admin` and never a value sent by the app.
@@ -45,6 +47,8 @@ class DirectoryRefusedError(Exception):
     """The change is not allowed. The message is safe to show in the app."""
 
 
+NOT_WAITING = "This person is no longer waiting for approval."
+
 # "Wife Of" and "Child Of" read from child_party to parent_party.
 LINKS_SQL = """
     SELECT r.partyrelationshipid, t.relationshiptypename AS kind, r.parent_party, r.child_party
@@ -55,18 +59,27 @@ LINKS_SQL = """
 """
 
 # People who may be shown. Someone who has a login is left out when the login is
-# not active, or no longer belongs to this church.
+# not active, or no longer belongs to this church. `q` is what a member asked to
+# change. It can hide something, but not show it. Someone with a login decides for
+# themselves, so a request to remove them from a family does not hide them.
 VISIBLE_SQL = """
     SELECT
         p.partyid,
         COALESCE(NULLIF(trim(c.directoryname), ''), p.partyname) AS name,
-        p.isunder18, c.showmobile, c.showemail, c.showaddress
+        p.isunder18,
+        c.showmobile AND COALESCE((q.details ->> 'show_mobile')::boolean, true) AS showmobile,
+        c.showemail AND COALESCE((q.details ->> 'show_email')::boolean, true) AS showemail,
+        c.showaddress AND COALESCE((q.details ->> 'show_address')::boolean, true) AS showaddress
     FROM public.party p
     JOIN public.party_directorychoice c ON c.partyid = p.partyid
     JOIN public.ref_status s ON s.statusid = p.operation_status
+    LEFT JOIN public.party_changerequest q ON q.partyid = p.partyid
+      AND NOT EXISTS (SELECT 1 FROM public.userpartymapping m WHERE m.partyid = p.partyid)
     WHERE p.tenantid = CAST(:tenant_id AS uuid)
       AND s.status_desc = 'Active'
       AND c.islisted
+      AND q.isremoval IS NOT TRUE
+      AND COALESCE((q.details ->> 'is_listed')::boolean, true)
       AND (p.isunder18 = false OR (p.isunder18 AND trim(c.directoryname) <> ''))
       AND NOT EXISTS (
           SELECT 1
@@ -216,10 +229,12 @@ def admin_family(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
         _admin_view(db, tenant_id, member_id, relationship)
         for member_id, relationship in _family_of(db, tenant_id, party_id)
     ]
+    name = _user_name(user)
     in_family = {member["user_id"] for member in members} | {str(user_id)}
     return {
-        "name": _user_name(user),
+        "name": name,
         "members": members,
+        "same_name": _same_name(db, tenant_id, name, {party_id, *(m["party_id"] for m in members)}),
         "accounts": [a for a in _accounts(db, tenant_id) if a["user_id"] not in in_family],
         "cities": _cities(db),
     }
@@ -269,28 +284,8 @@ def remove_family_member(
     Someone without a login is deleted, because nothing else would lead to them.
     Someone with a login keeps it, and their own listing.
     """
-    owner_id = _party_of_user(db, tenant_id, user_id)
-    spouses, children = _families(db, tenant_id)
-    if owner_id is None:
-        raise PersonNotFoundError
-    own_children = _children_of(owner_id, spouses, children)
-    if party_id == spouses.get(owner_id):
-        # The children stay with the person whose family this is.
-        family = [owner_id, *own_children]
-    elif party_id in own_children:
-        family = [owner_id, *filter(None, [spouses.get(owner_id)])]
-    else:
-        raise PersonNotFoundError
-
-    for link in _links(db, tenant_id):
-        ends = {link["parent_party"], link["child_party"]}
-        if party_id in ends and ends & set(family):
-            db.execute(
-                text("DELETE FROM public.partyrelationship WHERE partyrelationshipid = :id"),
-                {"id": link["partyrelationshipid"]},
-            )
-    if _login_of(db, party_id) is None:
-        _delete_person(db, party_id, by=admin_id)
+    _person(db, tenant_id, party_id, lock=True)
+    _remove(db, tenant_id, _party_of_user(db, tenant_id, user_id), party_id, by=admin_id)
     db.commit()
 
 
@@ -300,15 +295,22 @@ def remove_family_member(
 def my_family(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
     """A member's own husband or wife and children.
 
-    Contact details are included only for someone who is still waiting. After
-    that the person may have changed what they share, also with their family.
+    Someone without a login comes with their details, because the family keeps
+    these up to date for them. If a change is waiting, those are the new details.
     """
     party_id = _party_of_user(db, tenant_id, user_id)
     members = []
     for member_id, relationship in _family_of(db, tenant_id, party_id):
         view = _admin_view(db, tenant_id, member_id, relationship)
-        if not view["is_waiting"]:
-            view = {key: view[key] for key in ("party_id", "relationship", "name", "is_waiting")}
+        if view["user_id"]:
+            view = {
+                key: view[key]
+                for key in ("party_id", "relationship", "name", "is_waiting", "request")
+            } | {"has_login": True}
+        else:
+            change = _change_of(db, member_id)
+            view |= (change and change["details"]) or {}
+            view["has_login"] = False
         members.append(view)
     return {
         "name": _user_name(_user(db, tenant_id, user_id)),
@@ -332,51 +334,95 @@ def request_family_member(
     return my_family(db, tenant_id, user_id)
 
 
-def change_request(
+def change_family_member(
     db: Session, tenant_id: str, user_id: str, party_id: int, details: FamilyMemberDetails
 ) -> dict[str, Any]:
-    owner_id = _check_own_request(db, tenant_id, user_id, party_id)
-    _update(db, tenant_id, party_id, _agreed_by_parent(details), by=user_id, agreed_by=owner_id)
+    """Change someone who is waiting, or ask an admin to change someone approved."""
+    owner_id = _check_own_family(db, tenant_id, user_id, party_id)
+    details = _agreed_by_parent(details)
+    if _person(db, tenant_id, party_id, lock=True)["waiting"]:
+        _update(db, tenant_id, party_id, details, by=user_id, agreed_by=owner_id)
+    else:
+        # A trial run, so that mistakes are shown to the member and not to the admin.
+        trial = db.begin_nested()
+        _update(db, tenant_id, party_id, details, by=user_id, agreed_by=owner_id)
+        trial.rollback()
+        _save_change(db, party_id, details, by=user_id)
     db.commit()
     return my_family(db, tenant_id, user_id)
 
 
-def cancel_request(db: Session, tenant_id: str, user_id: str, party_id: int) -> dict[str, Any]:
-    _check_own_request(db, tenant_id, user_id, party_id)
-    _delete_waiting(db, party_id, by=user_id)
+def leave_family(db: Session, tenant_id: str, user_id: str, party_id: int) -> dict[str, Any]:
+    """Take back someone who is waiting, or ask an admin to remove someone approved."""
+    _check_own_family(db, tenant_id, user_id, party_id)
+    if _person(db, tenant_id, party_id, lock=True)["waiting"]:
+        _delete_waiting(db, party_id, by=user_id)
+    else:
+        _save_change(db, party_id, None, by=user_id)
+    db.commit()
+    return my_family(db, tenant_id, user_id)
+
+
+def cancel_change(db: Session, tenant_id: str, user_id: str, party_id: int) -> dict[str, Any]:
+    """Take back a change or removal that is waiting for an admin."""
+    _check_own_family(db, tenant_id, user_id, party_id)
+    _person(db, tenant_id, party_id, lock=True)
+    _delete_change(db, party_id)
     db.commit()
     return my_family(db, tenant_id, user_id)
 
 
 def family_requests(db: Session, tenant_id: str) -> dict[str, Any]:
-    """Everyone waiting for approval, the oldest first, and what the admin's screen needs."""
+    """Everything waiting for approval, the oldest first, and what the admin's screen needs.
+
+    `kind` says what a member asked for: to "add" someone, to "change" their
+    details to the ones in `new`, or to "remove" them from the family.
+    """
     rows = db.execute(
         text(
-            "SELECT p.partyid, p.createddate, u.username, u.firstname, u.lastname "
-            "FROM public.party p "
-            "JOIN public.ref_partytype t ON t.partytypeid = p.partytypeid "
-            "JOIN public.ref_status s ON s.statusid = p.operation_status "
-            "LEFT JOIN public.userapp u ON u.userid = p.createdby "
-            "WHERE p.tenantid = CAST(:tenant_id AS uuid) AND s.status_desc = 'Pending' "
-            "AND t.partytypename = 'Individual' ORDER BY p.partyid"
+            """
+            SELECT w.partyid, w.asked_on, w.asked_by, u.username, u.firstname, u.lastname
+            FROM (
+                SELECT p.partyid, p.createddate AS asked_on, p.createdby AS asked_by, p.tenantid
+                FROM public.party p
+                JOIN public.ref_partytype t ON t.partytypeid = p.partytypeid
+                JOIN public.ref_status s ON s.statusid = p.operation_status
+                WHERE s.status_desc = 'Pending' AND t.partytypename = 'Individual'
+                UNION ALL
+                SELECT q.partyid, COALESCE(q.lastupdateddate, q.createddate), q.createdby, p.tenantid
+                FROM public.party_changerequest q JOIN public.party p ON p.partyid = q.partyid
+            ) w
+            LEFT JOIN public.userapp u ON u.userid = w.asked_by
+            WHERE w.tenantid = CAST(:tenant_id AS uuid) ORDER BY w.asked_on, w.partyid
+            """
         ),
         {"tenant_id": tenant_id},
     ).mappings().all()
     links = _links(db, tenant_id)
     accounts = _accounts(db, tenant_id)
+    city_names = {city["key"]: city["name"] for city in _cities(db)}
     requests = []
     for row in rows:
-        place = _place_in_family(links, row["partyid"])
+        asked_by = row["asked_by"] and _party_of_user(db, tenant_id, str(row["asked_by"]))
+        place = _place_in_family(links, row["partyid"], asked_by)
         if place is None:
             continue
         owner_id, relationship = place
         view = _admin_view(db, tenant_id, row["partyid"], relationship)
+        change = _change_of(db, row["partyid"])
+        if change:
+            view["changed_at"] = change["changed_at"]
+        new = change and change["details"]
+        if new and new["address"]:
+            new["address"]["city_name"] = city_names.get(new["address"]["city"], "")
         email = (view["email"] or "").lower()
         requests.append({
             **view,
+            "kind": "add" if change is None else "change" if new else "remove",
+            "new": new,
             "family_of": _person(db, tenant_id, owner_id)["partyname"],
             "requested_by": _user_name(row) if row["username"] else None,
-            "requested_on": row["createddate"],
+            "requested_on": row["asked_on"],
             # The login that this person seems to have already.
             "suggested_user_id": next(
                 (a["user_id"] for a in accounts if a["username"].lower() == email), None
@@ -388,18 +434,43 @@ def family_requests(db: Session, tenant_id: str) -> dict[str, Any]:
 def approve(
     db: Session, tenant_id: str, admin_id: str, party_id: int, approval: Approval
 ) -> None:
-    """Let someone into the directory, as far as they agreed to be shown.
-
-    With a login, the login's own person takes this one's place in the family,
-    and they keep choosing for themselves.
-    """
-    _lock_waiting(db, tenant_id, party_id)
-    changed_at = db.execute(
+    """Do what a member asked for."""
+    waiting = _person(db, tenant_id, party_id, lock=True)["waiting"]
+    change = _change_of(db, party_id)
+    if not waiting and change is None:
+        raise DirectoryRefusedError(NOT_WAITING)
+    changed_at = change["changed_at"] if change else db.execute(
         text("SELECT updateddate FROM public.party_directorychoice WHERE partyid = :id"),
         {"id": party_id},
     ).scalar()
     if changed_at != approval.changed_at:
         raise DirectoryRefusedError("This request has just been changed. Please look at it again.")
+    if waiting:
+        _approve_new(db, tenant_id, admin_id, party_id, approval)
+    else:
+        asked_by = _party_of_user(db, tenant_id, change["asked_by"])
+        if party_id not in dict(_family_of(db, tenant_id, asked_by)):
+            raise DirectoryRefusedError(
+                "This person is no longer in the family of the member who asked. "
+                "Please decline the request."
+            )
+        _delete_change(db, party_id)
+        if change["details"]:
+            details = FamilyMemberDetails(**change["details"])
+            _update(db, tenant_id, party_id, details, by=admin_id, agreed_by=asked_by)
+        else:
+            _remove(db, tenant_id, asked_by, party_id, by=admin_id)
+    db.commit()
+
+
+def _approve_new(
+    db: Session, tenant_id: str, admin_id: str, party_id: int, approval: Approval
+) -> None:
+    """Let someone into the directory, as far as they agreed to be shown.
+
+    With a login, the login's own person takes this one's place in the family,
+    and they keep choosing for themselves.
+    """
     if approval.user_id is None:
         db.execute(
             text(
@@ -409,24 +480,25 @@ def approve(
             ),
             {"id": party_id, "by": admin_id},
         )
-    else:
-        place = _place_in_family(_links(db, tenant_id), party_id)
-        if place is None:
-            raise PersonNotFoundError
-        owner_id, relationship = place
-        under_18 = bool(_person(db, tenant_id, party_id)["isunder18"])
-        _delete_waiting(db, party_id, by=admin_id)
-        linked = LinkedFamilyMember(
-            relationship=relationship, user_id=approval.user_id, is_under_18=under_18
-        )
-        _add(db, tenant_id, owner_id, linked, by=admin_id)
-    db.commit()
+        return
+    place = _place_in_family(_links(db, tenant_id), party_id)
+    if place is None:
+        raise PersonNotFoundError
+    owner_id, relationship = place
+    under_18 = bool(_person(db, tenant_id, party_id)["isunder18"])
+    _delete_waiting(db, party_id, by=admin_id)
+    linked = LinkedFamilyMember(
+        relationship=relationship, user_id=approval.user_id, is_under_18=under_18
+    )
+    _add(db, tenant_id, owner_id, linked, by=admin_id)
 
 
 def decline(db: Session, tenant_id: str, admin_id: str, party_id: int) -> None:
-    """Refuse a request. What was entered about the person is deleted."""
-    _lock_waiting(db, tenant_id, party_id)
-    _delete_waiting(db, party_id, by=admin_id)
+    """Refuse a request. For a new person, what was entered about them is deleted."""
+    if _person(db, tenant_id, party_id, lock=True)["waiting"]:
+        _delete_waiting(db, party_id, by=admin_id)
+    else:
+        _delete_change(db, party_id)
     db.commit()
 
 
@@ -437,38 +509,68 @@ def _agreed_by_parent(details: FamilyMemberDetails) -> FamilyMemberDetails:
     return details.model_copy(update={"how_agreed": "In the app", "agreed_date": date.today()})
 
 
-def _lock_waiting(db: Session, tenant_id: str, party_id: int) -> None:
-    """Refuse if the person is not waiting, or was dealt with a moment ago."""
-    _person(db, tenant_id, party_id)
-    waiting = db.execute(
-        text(
-            "SELECT 1 FROM public.party p "
-            "JOIN public.ref_status s ON s.statusid = p.operation_status "
-            "WHERE p.partyid = :id AND s.status_desc = 'Pending' FOR UPDATE OF p"
-        ),
-        {"id": party_id},
-    ).scalar()
-    if waiting is None:
-        raise DirectoryRefusedError("This person is no longer waiting for approval.")
-
-
-def _check_own_request(db: Session, tenant_id: str, user_id: str, party_id: int) -> int:
-    """Lock a request in the member's own family. Returns the member's own person."""
+def _check_own_family(db: Session, tenant_id: str, user_id: str, party_id: int) -> int:
+    """Check that someone is in the member's own family. Returns the member's own person."""
     owner_id = _party_of_user(db, tenant_id, user_id)
     if party_id not in dict(_family_of(db, tenant_id, owner_id)):
         raise PersonNotFoundError
-    _lock_waiting(db, tenant_id, party_id)
     return owner_id
 
 
-def _place_in_family(links: list[dict[str, Any]], party_id: int) -> tuple[int, str] | None:
-    """Whose family a waiting person was added to, and as what."""
+def _place_in_family(
+    links: list[dict[str, Any]], party_id: int, asked_by: int | None = None
+) -> tuple[int, str] | None:
+    """Whose family someone is in, and as what. Prefers the family of `asked_by`."""
+    places = []
     for link in links:
         if link["child_party"] == party_id:
-            return link["parent_party"], "wife" if link["kind"] == "Wife Of" else "child"
-        if link["parent_party"] == party_id and link["kind"] == "Wife Of":
-            return link["child_party"], "husband"
-    return None
+            places.append((link["parent_party"], "wife" if link["kind"] == "Wife Of" else "child"))
+        elif link["parent_party"] == party_id and link["kind"] == "Wife Of":
+            places.append((link["child_party"], "husband"))
+    return next((p for p in places if p[0] == asked_by), places[0] if places else None)
+
+
+def _change_of(db: Session, party_id: int) -> dict[str, Any] | None:
+    """The change or removal that a member asked for. A removal has no details."""
+    row = db.execute(
+        text(
+            "SELECT details, createdby::text AS asked_by, "
+            "COALESCE(lastupdateddate, createddate) AS changed_at "
+            "FROM public.party_changerequest WHERE partyid = :id"
+        ),
+        {"id": party_id},
+    ).mappings().first()
+    return dict(row) if row else None
+
+
+def _save_change(
+    db: Session, party_id: int, details: FamilyMemberDetails | None, by: str
+) -> None:
+    """Keep a change, or a removal without details, until an admin decides."""
+    db.execute(
+        text(
+            """
+            INSERT INTO public.party_changerequest (partyid, isremoval, details, createdby)
+            VALUES (:id, :is_removal, CAST(:details AS jsonb), CAST(:by AS uuid))
+            ON CONFLICT (partyid) DO UPDATE SET
+                isremoval = EXCLUDED.isremoval, details = EXCLUDED.details,
+                createdby = EXCLUDED.createdby,
+                lastupdateddate = now(), lastupdatedby = EXCLUDED.createdby
+            """
+        ),
+        {
+            "id": party_id, "is_removal": details is None,
+            "details": details and details.model_dump_json(), "by": by,
+        },
+    )
+
+
+def _delete_change(db: Session, party_id: int) -> None:
+    deleted = db.execute(
+        text("DELETE FROM public.party_changerequest WHERE partyid = :id"), {"id": party_id}
+    )
+    if deleted.rowcount == 0:
+        raise DirectoryRefusedError(NOT_WAITING)
 
 
 def _delete_waiting(db: Session, party_id: int, by: str) -> None:
@@ -565,7 +667,9 @@ def _own_young_children(db: Session, tenant_id: str, party_id: int) -> list[dict
     return [dict(row) for row in rows.mappings()]
 
 
-def _person(db: Session, tenant_id: str, party_id: int) -> dict[str, Any]:
+def _person(
+    db: Session, tenant_id: str, party_id: int, lock: bool = False
+) -> dict[str, Any]:
     row = db.execute(
         text(
             "SELECT p.partyid, p.partyname, p.isunder18, s.status_desc = 'Pending' AS waiting "
@@ -574,6 +678,7 @@ def _person(db: Session, tenant_id: str, party_id: int) -> dict[str, Any]:
             "JOIN public.ref_status s ON s.statusid = p.operation_status "
             "WHERE p.partyid = :id AND p.tenantid = CAST(:tenant_id AS uuid) "
             "AND t.partytypename = 'Individual'"
+            + (" FOR UPDATE OF p" if lock else "")
         ),
         {"id": party_id, "tenant_id": tenant_id},
     ).mappings().first()
@@ -637,6 +742,7 @@ def _admin_view(db: Session, tenant_id: str, party_id: int, relationship: str) -
     person = _person(db, tenant_id, party_id)
     login_id = _login_of(db, party_id)
     details = _details(db, party_id)
+    change = _change_of(db, party_id)
     choice = db.execute(
         text(
             "SELECT directoryname, howagreed, agreeddate, updateddate FROM public.party_directorychoice "
@@ -658,6 +764,8 @@ def _admin_view(db: Session, tenant_id: str, party_id: int, relationship: str) -
         "last_name": last,
         "is_under_18": bool(person["isunder18"]),
         "is_waiting": person["waiting"],
+        # What a member asked for, if an admin has not decided yet.
+        "request": change and ("change" if change["details"] else "remove"),
         "changed_at": choice.updateddate if choice else None,
         "how_agreed": (choice.howagreed if choice else None) or "",
         "agreed_date": choice.agreeddate if choice else None,
@@ -667,6 +775,51 @@ def _admin_view(db: Session, tenant_id: str, party_id: int, relationship: str) -
         # Their own business: the admin only needs to know whether they are listed.
         view |= {**_no_details(), "is_listed": details["is_listed"]}
     return view
+
+
+def family_login(db: Session, tenant_id: str, party_id: int) -> dict[str, str]:
+    """The login through which an admin opens someone's family.
+
+    It is their own or, for someone without a login, that of their husband,
+    wife or parent.
+    """
+    _person(db, tenant_id, party_id)
+    spouses, children = _families(db, tenant_id)
+    parents = [parent for parent, kids in children.items() if party_id in kids]
+    for relative_id in (party_id, spouses.get(party_id), *parents):
+        login_id = relative_id and _login_of(db, relative_id)
+        if login_id:
+            return {"user_id": login_id}
+    raise PersonNotFoundError
+
+
+def _same_name(
+    db: Session, tenant_id: str, name: str, family: set[int | None]
+) -> list[dict[str, Any]]:
+    """People without a login who have the same name, but are in another family.
+
+    An admin who looks for one of the two may otherwise open the wrong one.
+    """
+    found = db.execute(
+        text(
+            "SELECT p.partyid, p.partyname FROM public.party p "
+            "WHERE p.tenantid = CAST(:tenant_id AS uuid) "
+            "AND lower(trim(p.partyname)) = lower(trim(:name)) AND NOT EXISTS "
+            "(SELECT 1 FROM public.userpartymapping m WHERE m.partyid = p.partyid) "
+            "ORDER BY p.partyid"
+        ),
+        {"tenant_id": tenant_id, "name": name},
+    ).all()
+    links = _links(db, tenant_id) if found else []
+    places = {p.partyid: _place_in_family(links, p.partyid) for p in found}
+    return [
+        {
+            "party_id": p.partyid, "name": p.partyname,
+            "relationship": places[p.partyid][1],
+            "family_of": _person(db, tenant_id, places[p.partyid][0])["partyname"],
+        }
+        for p in found if p.partyid not in family and places[p.partyid]
+    ]
 
 
 def _accounts(db: Session, tenant_id: str) -> list[dict[str, str]]:
@@ -866,6 +1019,36 @@ def _update(
                        for x in links),
         parent_id=agreed_by or next(iter(parents), None), by=by,
     )
+
+
+def _remove(
+    db: Session, tenant_id: str, owner_id: int | None, party_id: int, by: str
+) -> None:
+    """Take someone out of the family of `owner_id`."""
+    spouses, children = _families(db, tenant_id)
+    if owner_id is None:
+        raise PersonNotFoundError
+    own_children = _children_of(owner_id, spouses, children)
+    if party_id == spouses.get(owner_id):
+        # The children stay with the person whose family this is.
+        family = [owner_id, *own_children]
+    elif party_id in own_children:
+        family = [owner_id, *filter(None, [spouses.get(owner_id)])]
+    else:
+        raise PersonNotFoundError
+
+    for link in _links(db, tenant_id):
+        ends = {link["parent_party"], link["child_party"]}
+        if party_id in ends and ends & set(family):
+            db.execute(
+                text("DELETE FROM public.partyrelationship WHERE partyrelationshipid = :id"),
+                {"id": link["partyrelationshipid"]},
+            )
+    db.execute(
+        text("DELETE FROM public.party_changerequest WHERE partyid = :id"), {"id": party_id}
+    )
+    if _login_of(db, party_id) is None:
+        _delete_person(db, party_id, by=by)
 
 
 def _delete_person(db: Session, party_id: int, by: str) -> None:
