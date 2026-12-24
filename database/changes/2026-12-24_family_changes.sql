@@ -1,7 +1,7 @@
 -- Family changes: what a member asked to change about someone in their family,
 -- or to remove, until an admin approves it.
 --
--- Not applied to the live database yet.
+-- Applied to the live database on 2026-12-24. Do not run it again.
 -- To undo it, run 2026-12-24_family_changes_undo.sql.
 --
 -- Everything runs in one transaction, so an error leaves the database unchanged.
