@@ -10,12 +10,13 @@ from sqlalchemy import Column, DateTime, String, func
 from sqlalchemy.dialects.postgresql import UUID
 
 from app.db.base import Base
+from app.models.audit import AuditMixin
 
 
 # ==============================================================================
 # User ORM Model (`public.userapp`)
 # ==============================================================================
-class User(Base):
+class User(AuditMixin, Base):
     """Represents an authenticated user account in PostgreSQL.
 
     What it does:

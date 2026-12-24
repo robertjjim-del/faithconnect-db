@@ -9,12 +9,13 @@ from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 
 from app.db.base import Base
+from app.models.audit import AuditMixin
 
 
 # ==============================================================================
 # Tenant ORM Model (`public.tenant`)
 # ==============================================================================
-class Tenant(Base):
+class Tenant(AuditMixin, Base):
     """Represents a tenant organization (e.g., church or workspace) in PostgreSQL.
 
     What it does:

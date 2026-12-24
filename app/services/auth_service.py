@@ -53,13 +53,19 @@ class AuthService:
         self.db = db
         self.repo = UserRepository(db)
 
-    def register(self, register_request, tenant_id: str | None = None) -> User:
+    def register(
+        self,
+        register_request,
+        tenant_id: str | None = None,
+        created_by: str | None = None,
+    ) -> User:
         """Create a new user account after checking for duplicate usernames.
 
         What it does:
             Normalizes the username/email, rejects duplicates with `ValueError`,
             hashes the password, and persists the new `User` row. When
-            `tenant_id` is given, also links the user to that church.
+            `tenant_id` is given, also links the user to that church. `created_by`
+            is the userid of the admin, kept in the audit columns.
 
         Usage:
             Called by `POST /register` in `app/api/auth.py`, which passes the
@@ -80,6 +86,7 @@ class AuthService:
             lastname=register_request.lastname.strip(),
             status="active",
             createdate=now,
+            createdby=uuid.UUID(created_by) if created_by else None,
             lastlogindate=now,
         )
 

@@ -101,7 +101,11 @@ def register(
     service = AuthService(db)
 
     try:
-        user = service.register(request, tenant_id=admin_user["tenant_id"])
+        user = service.register(
+            request,
+            tenant_id=admin_user["tenant_id"],
+            created_by=admin_user["user_id"],
+        )
         return {
             "message": "Register Success",
             "user": {

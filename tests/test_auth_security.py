@@ -24,7 +24,10 @@ CREATE TABLE tenant (
     createddate timestamp DEFAULT now(),
     slug text,
     logo_url text,
-    statusid integer NOT NULL DEFAULT 1 REFERENCES ref_status
+    statusid integer NOT NULL DEFAULT 1 REFERENCES ref_status,
+    createdby uuid,
+    lastupdateddate timestamptz,
+    lastupdatedby uuid
 );
 CREATE TABLE userapp (
     userid uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -34,12 +37,19 @@ CREATE TABLE userapp (
     username text,
     password text NOT NULL,
     firstname text,
-    lastname text
+    lastname text,
+    createdby uuid,
+    lastupdateddate timestamptz,
+    lastupdatedby uuid
 );
 CREATE TABLE user_tenants (
     userid uuid REFERENCES userapp ON DELETE CASCADE,
     tenantid uuid REFERENCES tenant ON DELETE CASCADE,
     role_id integer REFERENCES ref_role,
+    createddate timestamptz DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamptz,
+    lastupdatedby uuid,
     PRIMARY KEY (userid, tenantid)
 );
 INSERT INTO ref_status VALUES (1, 'Active');

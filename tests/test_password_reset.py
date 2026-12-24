@@ -26,7 +26,8 @@ def reset_table(db):  # noqa: F811
                 "userid uuid NOT NULL REFERENCES userapp ON DELETE CASCADE, "
                 "token_hash varchar(128) NOT NULL UNIQUE, expires_at timestamptz NOT NULL, "
                 "used_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), "
-                "requested_ip varchar(64))"
+                "requested_ip varchar(64), createdby uuid, "
+                "lastupdateddate timestamptz, lastupdatedby uuid)"
             )
         )
     yield
@@ -116,6 +117,18 @@ def test_link_works_once_and_only_the_newest(client, db, mail):  # noqa: F811
     assert reset(client, old).status_code == 400
     assert reset(client, new).status_code == 200
     assert reset(client, new).status_code == 400
+
+
+def test_reset_is_recorded_as_a_change_by_the_member(client, db, mail):  # noqa: F811
+    user_id = add_user(db, "member@x.org")
+    forgot(client)
+    assert reset(client, link_token(mail.sent[0])).status_code == 200
+    for table in ("userapp", "password_reset_tokens"):
+        row = db.execute(
+            text(f"SELECT lastupdateddate, lastupdatedby::text FROM {table}")
+        ).one()
+        assert row.lastupdateddate is not None
+        assert row.lastupdatedby == user_id
 
 
 def test_refused_password_does_not_use_up_the_link(client, db, mail):  # noqa: F811

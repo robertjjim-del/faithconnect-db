@@ -58,7 +58,9 @@ def grant_admin(db: Session, user_id: str, tenant_id: str) -> None:
         text(
             "INSERT INTO public.user_tenants (userid, tenantid, role_id) "
             "VALUES (CAST(:user_id AS uuid), CAST(:tenant_id AS uuid), :role_id) "
-            "ON CONFLICT (userid, tenantid) DO UPDATE SET role_id = EXCLUDED.role_id"
+            "ON CONFLICT (userid, tenantid) DO UPDATE SET role_id = EXCLUDED.role_id, "
+            # Run from the command line, so there is no signed-in user to record.
+            "lastupdateddate = now(), lastupdatedby = NULL"
         ),
         {"user_id": user_id, "tenant_id": tenant_id, "role_id": role_id},
     )

@@ -194,6 +194,8 @@ The link needs the app running in the browser: `python mobile_app/mobile_app.py 
 
 - Scripts for changes to the live database are in `database/changes`. The top of each file says whether it has been applied.
 - Full SQL DDL lives in `schema.sql` (live structure as of 2026-12-24, in the layout of `pg_dump --schema-only --schema=public --no-owner --no-privileges`).
+- Every table records who created and last changed each record: `createddate`, `createdby`, `lastupdateddate` and `lastupdatedby`. Three older tables name one of the dates differently: `userapp.createdate`, `password_reset_tokens.created_at` and `party_directorychoice.updateddate`. The "by" columns hold a `userapp.userid`.
+- `createddate` fills itself in. The backend must set the other three in every statement that adds or changes a record (see `app/models/audit.py`). Changes made directly in Supabase do not fill in who made them. Empty means not known, or never changed.
 - Ids are numbered automatically in `party`, the service, rota, role, contact, address, relationship, profile and compliance tables. Leave the id out when you insert a record.
 - 
 

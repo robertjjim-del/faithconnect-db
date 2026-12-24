@@ -6,12 +6,13 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.audit import AuditMixin
 
 
 # ==============================================================================
 # PasswordResetToken ORM Model (`public.password_reset_tokens`)
 # ==============================================================================
-class PasswordResetToken(Base):
+class PasswordResetToken(AuditMixin, Base):
     """Stores hashed, single-use, time-bounded password-reset tokens.
 
     What it does:

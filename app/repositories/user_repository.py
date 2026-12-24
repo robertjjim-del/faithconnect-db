@@ -57,14 +57,15 @@ class UserRepository:
             self.db.flush()
             self.db.execute(
                 text(
-                    "INSERT INTO public.user_tenants (userid, tenantid, role_id) "
+                    "INSERT INTO public.user_tenants (userid, tenantid, role_id, createdby) "
                     "VALUES (CAST(:user_id AS uuid), CAST(:tenant_id AS uuid), "
-                    "(SELECT roleid FROM public.ref_role WHERE rolename = :role_name))"
+                    "(SELECT roleid FROM public.ref_role WHERE rolename = :role_name), :created_by)"
                 ),
                 {
                     "user_id": str(user.userid),
                     "tenant_id": str(tenant_id),
                     "role_name": MEMBER_ROLE_NAME,
+                    "created_by": user.createdby,
                 },
             )
         self.db.commit()

@@ -122,7 +122,7 @@ def request_password_reset(
     db.query(PasswordResetToken).filter(
         PasswordResetToken.userid == user_uuid,
         PasswordResetToken.used_at.is_(None),
-    ).update({"used_at": now})
+    ).update({"used_at": now, "lastupdateddate": now})
 
     record = PasswordResetToken(
         userid=user_uuid,
@@ -182,6 +182,8 @@ def confirm_password_reset(
 
     # Update credential and consume the token in a single transaction.
     user.password = hash_password(new_password)
+    user.mark_updated(user.userid)
     record.used_at = now
+    record.mark_updated(user.userid)
     db.commit()
     return user

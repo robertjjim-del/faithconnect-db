@@ -46,7 +46,11 @@ CREATE TABLE public.activitiesassignment (
     partyid integer NOT NULL,
     activitytypeid integer NOT NULL,
     serviceid integer NOT NULL,
-    servicescheduleid integer NOT NULL
+    servicescheduleid integer NOT NULL,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -78,7 +82,11 @@ ALTER TABLE public.activitiesassignment ALTER COLUMN activitiesassignmentid ADD 
 CREATE TABLE public.activityassignment_individual (
     activitiesassignmentid integer NOT NULL,
     partyid integer NOT NULL,
-    assignmentdate date NOT NULL
+    assignmentdate date NOT NULL,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -101,7 +109,11 @@ CREATE TABLE public.address (
     citynamecode character varying NOT NULL,
     statecode character varying NOT NULL,
     countrycode character varying NOT NULL,
-    partyid integer NOT NULL
+    partyid integer NOT NULL,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -134,7 +146,11 @@ CREATE TABLE public.city_lookup (
     citynamecode character varying NOT NULL,
     countrycode character varying NOT NULL,
     statecode character varying NOT NULL,
-    cityname character varying
+    cityname character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -151,7 +167,11 @@ COMMENT ON TABLE public.city_lookup IS 'Reference lookup of cities mapped to sta
 
 CREATE TABLE public.country_lookup (
     countrycode character varying NOT NULL,
-    countrydesc character varying
+    countrydesc character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -176,7 +196,11 @@ CREATE TABLE public.individual_compliance (
     issuedate date,
     expirydate date,
     statusid integer NOT NULL,
-    issuingauthority character varying
+    issuingauthority character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -211,7 +235,11 @@ CREATE TABLE public.party (
     partytypeid integer NOT NULL,
     operation_status integer NOT NULL,
     tenantid uuid,
-    isunder18 boolean
+    isunder18 boolean,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -238,6 +266,9 @@ CREATE TABLE public.party_directorychoice (
     howagreed character varying,
     recordedby_userid uuid,
     updateddate timestamp with time zone DEFAULT now() NOT NULL,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdatedby uuid,
     CONSTRAINT party_directorychoice_agreement_check CHECK (((NOT islisted) OR ((agreedby_partyid IS NOT NULL) AND (agreeddate IS NOT NULL))))
 );
 
@@ -272,7 +303,11 @@ CREATE TABLE public.party_religiousprofile (
     statementoffaith character varying,
     charitycommissionnumber character varying,
     cicregistrationnumber character varying,
-    trustregistrationnumber character varying
+    trustregistrationnumber character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -303,7 +338,11 @@ ALTER TABLE public.party_religiousprofile ALTER COLUMN party_religiousprofileid 
 
 CREATE TABLE public.partycontacttype (
     contacttypeid integer NOT NULL,
-    contacttype character varying
+    contacttype character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -323,7 +362,11 @@ CREATE TABLE public.partymode_of_contact (
     partyid integer NOT NULL,
     contacttypeid integer NOT NULL,
     contactvalue character varying,
-    isprimary__y_n_ boolean
+    isprimary__y_n_ boolean,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -358,7 +401,11 @@ CREATE TABLE public.partyrelationship (
     parent_party integer NOT NULL,
     child_party integer NOT NULL,
     validfromdate date,
-    validtodate date
+    validtodate date,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -392,7 +439,11 @@ CREATE TABLE public.partyroleassignment (
     partyid integer NOT NULL,
     roleid integer NOT NULL,
     startdate date,
-    enddate date
+    enddate date,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -424,7 +475,11 @@ ALTER TABLE public.partyroleassignment ALTER COLUMN partyroleassignment ADD GENE
 CREATE TABLE public.partyservice (
     serviceid integer NOT NULL,
     partyid integer NOT NULL,
-    servicetypeid integer NOT NULL
+    servicetypeid integer NOT NULL,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -458,7 +513,11 @@ CREATE TABLE public.partyserviceschedule (
     serviceid integer NOT NULL,
     partyid integer NOT NULL,
     dayofweeklookupid integer NOT NULL,
-    timeslotid integer NOT NULL
+    timeslotid integer NOT NULL,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -494,7 +553,10 @@ CREATE TABLE public.password_reset_tokens (
     expires_at timestamp with time zone NOT NULL,
     used_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    requested_ip character varying(64)
+    requested_ip character varying(64),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -525,7 +587,11 @@ CREATE TABLE public.pincode_lookup (
     pincode character varying NOT NULL,
     statecode character varying NOT NULL,
     citynamecode character varying NOT NULL,
-    countrycode character varying NOT NULL
+    countrycode character varying NOT NULL,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -542,7 +608,11 @@ COMMENT ON TABLE public.pincode_lookup IS 'Reference lookup of postcodes and pin
 
 CREATE TABLE public.ref_activitytype (
     activitytypeid integer NOT NULL,
-    activitytype_name character varying
+    activitytype_name character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -559,7 +629,11 @@ COMMENT ON TABLE public.ref_activitytype IS 'Reference lookup of event or rota a
 
 CREATE TABLE public.ref_compliancechecktype (
     checktypeid integer NOT NULL,
-    checktypename character varying
+    checktypename character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -576,7 +650,11 @@ COMMENT ON TABLE public.ref_compliancechecktype IS 'Reference lookup of complian
 
 CREATE TABLE public.ref_dayofweek (
     dayofweeklookupid integer NOT NULL,
-    dayofweek character varying
+    dayofweek character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -593,7 +671,11 @@ COMMENT ON TABLE public.ref_dayofweek IS 'Reference lookup for days of the week 
 
 CREATE TABLE public.ref_individual_compliancecheck (
     checkleveld integer NOT NULL,
-    checklevel character varying
+    checklevel character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -610,7 +692,11 @@ COMMENT ON TABLE public.ref_individual_compliancecheck IS 'Reference lookup of v
 
 CREATE TABLE public.ref_partytype (
     partytypeid integer NOT NULL,
-    partytypename character varying
+    partytypename character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -627,7 +713,11 @@ COMMENT ON TABLE public.ref_partytype IS 'Reference lookup for party classificat
 
 CREATE TABLE public.ref_relationshiptype (
     relationshiptypeid integer NOT NULL,
-    relationshiptypename character varying
+    relationshiptypename character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -644,7 +734,11 @@ COMMENT ON TABLE public.ref_relationshiptype IS 'Reference lookup of relationshi
 
 CREATE TABLE public.ref_religion (
     religionid integer NOT NULL,
-    religionname character varying
+    religionname character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -661,7 +755,11 @@ COMMENT ON TABLE public.ref_religion IS 'Reference lookup of religions and non-r
 
 CREATE TABLE public.ref_role (
     roleid integer NOT NULL,
-    rolename character varying
+    rolename character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -678,7 +776,11 @@ COMMENT ON TABLE public.ref_role IS 'Reference lookup of organizational, ministr
 
 CREATE TABLE public.ref_servicetype (
     servicetypeid integer NOT NULL,
-    service_name character varying
+    service_name character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -695,7 +797,11 @@ COMMENT ON TABLE public.ref_servicetype IS 'Reference lookup of service types su
 
 CREATE TABLE public.ref_status (
     statusid integer NOT NULL,
-    status_desc character varying
+    status_desc character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -714,7 +820,11 @@ CREATE TABLE public.ref_timeslot (
     timeslotid integer NOT NULL,
     starttime text DEFAULT '00:00'::text,
     endtime text DEFAULT '00:00'::text,
-    timeslotlabel character varying
+    timeslotlabel character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -732,7 +842,11 @@ COMMENT ON TABLE public.ref_timeslot IS 'Reference lookup of recurring time slot
 CREATE TABLE public.religious_denomination (
     denominationid integer NOT NULL,
     religionid integer NOT NULL,
-    denominationname character varying
+    denominationname character varying,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -750,7 +864,11 @@ COMMENT ON TABLE public.religious_denomination IS 'Reference lookup of religious
 CREATE TABLE public.state_lookup (
     statecode character varying NOT NULL,
     statedesc character varying,
-    countrycode character varying NOT NULL
+    countrycode character varying NOT NULL,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -771,7 +889,10 @@ CREATE TABLE public.tenant (
     createddate timestamp without time zone DEFAULT now(),
     slug text NOT NULL,
     logo_url text,
-    statusid integer DEFAULT 1 NOT NULL
+    statusid integer DEFAULT 1 NOT NULL,
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -796,7 +917,11 @@ COMMENT ON COLUMN public.tenant.logo_url IS 'logo_url';
 CREATE TABLE public.user_tenants (
     userid uuid NOT NULL,
     tenantid uuid NOT NULL,
-    role_id integer
+    role_id integer,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -812,7 +937,10 @@ CREATE TABLE public.userapp (
     username text NOT NULL,
     password text NOT NULL,
     firstname text,
-    lastname text
+    lastname text,
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
@@ -851,7 +979,11 @@ COMMENT ON COLUMN public.userapp.lastname IS 'lastname';
 CREATE TABLE public.userpartymapping (
     userid uuid NOT NULL,
     partyid integer NOT NULL,
-    role_id integer NOT NULL
+    role_id integer NOT NULL,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
 );
 
 
