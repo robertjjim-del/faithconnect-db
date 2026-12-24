@@ -4,9 +4,9 @@ PostgreSQL database schema, lookup entities, and table documentation for **Faith
 
 ## Schema Overview
 
-The `public` schema contains **34 tables** grouped into five functional domains:
+The `public` schema contains **33 tables** grouped into five functional domains:
 
-- **Tenant & Access Control (`tenant`, `user_tenants`, `userapp`, `password_reset_tokens`, `userpartymapping`, `ref_accessrole`)** — Multi-tenant isolation, system accounts, and role-based access mappings.
+- **Tenant & Access Control (`tenant`, `user_tenants`, `userapp`, `password_reset_tokens`, `userpartymapping`)** — Multi-tenant isolation, system accounts, and role-based access mappings.
 - **Party, Relationships & Faith Profiles (`party`, `partyrelationship`, `party_religiousprofile`, `partyroleassignment`, `partymode_of_contact`, `ref_partytype`, `ref_relationshiptype`, `ref_role`, `ref_religion`, `religious_denomination`, `partycontacttype`, `ref_status`)** — Organizations, faith bodies, trusts, charities, individuals, hierarchies, roles, contact endpoints, and lifecycle statuses.
 - **Services, Schedules & Rota Assignments (`partyservice`, `partyserviceschedule`, `activitiesassignment`, `activityassignment_individual`, `ref_servicetype`, `ref_dayofweek`, `ref_timeslot`, `ref_activitytype`)** — Recurring services, weekly schedules, time slots, activity slots, and individual rota/volunteer assignments.
 - **Compliance & Vetting (`individual_compliance`, `ref_compliancechecktype`, `ref_individual_compliancecheck`)** — Vetting checks (DBS, safeguarding, right to work) and check levels tied to role assignments.
@@ -21,7 +21,7 @@ The `public` schema contains **34 tables** grouped into five functional domains:
 3. **Member, Leader & Volunteer Role Assignment (`party` -> `partyroleassignment` + `ref_role`)** — Assign individuals (`party`) to ministry or governance roles over a `startdate`–`enddate` window.
 4. **Compliance & Safeguarding Tracking (`partyroleassignment` -> `individual_compliance`)** — Track vetting checks (`DBS`, `Safeguarding Training`, `Right to Work`) per role assignment with `issuedate`, `expirydate`, `issuingauthority`, `checkleveld`, and `statusid`.
 5. **Service Scheduling & Volunteer Rota (`partyservice` -> `partyserviceschedule` -> `activitiesassignment` -> `activityassignment_individual`)** — Define recurring services, weekly schedules (`ref_dayofweek` + `ref_timeslot`), activity slots (`ref_activitytype`), and individual assignments by `assignmentdate`.
-6. **App Login & Role-Based Permissions (`userapp` -> `userpartymapping` + `ref_accessrole`)** — Map authenticated users (`userapp`) to `party` records with scoped access roles.
+6. **App Login & Role-Based Permissions (`userapp` -> `userpartymapping` + `ref_role`)** — Map authenticated users (`userapp`) to `party` records with a role. `ref_role` is the only role table.
 7. **UI Dropdown & Reference Data Rule** — Drive dropdowns and status badges dynamically from `ref_*` and `*_lookup` tables rather than hardcoding enum values in frontend code.
 
 ---
@@ -38,10 +38,6 @@ erDiagram
     USERAPP ||--o{ PASSWORD_RESET_TOKENS : requests
     USERAPP ||--o{ USERPARTYMAPPING : maps
     PARTY ||--o{ USERPARTYMAPPING : grants_access
-    REF_ACCESSROLE {
-        char ref_accessroleid PK
-        char ref_accessroledesc
-    }
     TENANT {
         uuid tenantid PK
         varchar tenantname
@@ -69,7 +65,7 @@ erDiagram
     USERPARTYMAPPING {
         uuid userid PK
         int partyid PK
-        uuid ref_accessroleid
+        int role_id
     }
 ```
 
@@ -121,7 +117,7 @@ erDiagram
     PINCODE_LOOKUP ||--o{ ADDRESS : locates_address
 ```
 
-## Complete Table Reference (32 Tables)
+## Complete Table Reference (33 Tables)
 
 | Domain | Table | Purpose |
 | :--- | :--- | :--- |
@@ -129,8 +125,7 @@ erDiagram
 | Tenant & Access | `user_tenants` | Links `userapp` accounts to `tenant` records with a role from `ref_role`. |
 | Tenant & Access | `userapp` | System user accounts (`userid`, `username`, `status`, login/create timestamps). |
 | Tenant & Access | `password_reset_tokens` | Hashed, expiring password-reset tokens per `userapp` account. |
-| Tenant & Access | `userpartymapping` | Links `userapp` accounts to `party` records and access roles. |
-| Tenant & Access | `ref_accessrole` | Lookup of application access roles (Admin, Coordinator, Volunteer/Viewer, Read Only). |
+| Tenant & Access | `userpartymapping` | Links `userapp` accounts to `party` records, with a role from `ref_role`. |
 | Party & Faith | `party` | Core organizations, faith bodies, trusts, charities, and individuals. |
 | Party & Faith | `party_religiousprofile` | Faith, governance, mission, and registration identifiers (charity, CIC, trust). |
 | Party & Faith | `partyrelationship` | Parent-child party relationships with effective date ranges (`validfromdate`, `validtodate`). |
@@ -193,8 +188,9 @@ The link needs the app running in the browser: `python mobile_app/mobile_app.py 
 
 ## Schema Maintenance Notes
 
-- Full SQL DDL lives in `schema.sql` (live structure as of 2026-12-23, in the layout of `pg_dump --schema-only --schema=public --no-owner --no-privileges`).
-- Note that `schema.sql` currently contains duplicate foreign key constraints on `party` (`party_operation_status_fkey` / `party_operation_status_fkey1` and `party_partytypeid_fkey` / `party_partytypeid_fkey1`) and `pincode_lookup` (`pincode_lookup_citynamecode_countrycode_statecode_fkey` and `..._fkey1`), plus a type mismatch between `ref_accessrole.ref_accessroleid` (`character(18)`) and `userpartymapping.ref_accessroleid` (`uuid`)—worth cleaning up before production rollout.
+- Scripts for changes to the live database are in `database/changes`. The top of each file says whether it has been applied.
+- Full SQL DDL lives in `schema.sql` (live structure as of 2026-12-24, in the layout of `pg_dump --schema-only --schema=public --no-owner --no-privileges`).
+- Note that `schema.sql` currently contains duplicate foreign key constraints on `party` (`party_operation_status_fkey` / `party_operation_status_fkey1` and `party_partytypeid_fkey` / `party_partytypeid_fkey1`) and `pincode_lookup` (`pincode_lookup_citynamecode_countrycode_statecode_fkey` and `..._fkey1`)—worth cleaning up before production rollout.
 - 
 
 

@@ -4,7 +4,7 @@
 
 
 -- Structure of the live FaithConnect `public` schema (PostgreSQL 17.6), read
--- from the system catalogs on 2026-12-23. Contains no table data.
+-- from the system catalogs on 2026-12-24. Contains no table data.
 -- Laid out like: pg_dump --schema-only --schema=public --no-owner --no-privileges
 
 SET statement_timeout = 0;
@@ -389,23 +389,6 @@ COMMENT ON TABLE public.pincode_lookup IS 'Reference lookup of postcodes and pin
 
 
 --
--- Name: ref_accessrole; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.ref_accessrole (
-    ref_accessroleid character(18) NOT NULL,
-    ref_accessroledesc character(18)
-);
-
-
---
--- Name: TABLE ref_accessrole; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON TABLE public.ref_accessrole IS 'Reference lookup of application access roles such as Admin, Coordinator, Volunteer / Viewer, and Read Only.';
-
-
---
 -- Name: ref_activitytype; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -720,7 +703,7 @@ COMMENT ON COLUMN public.userapp.lastname IS 'lastname';
 CREATE TABLE public.userpartymapping (
     userid uuid NOT NULL,
     partyid integer NOT NULL,
-    ref_accessroleid uuid NOT NULL
+    role_id integer NOT NULL
 );
 
 
@@ -728,7 +711,7 @@ CREATE TABLE public.userpartymapping (
 -- Name: TABLE userpartymapping; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.userpartymapping IS 'Mapping linking system users to parties and access roles.';
+COMMENT ON TABLE public.userpartymapping IS 'Mapping linking system users to parties, with a role from ref_role.';
 
 
 --
@@ -872,14 +855,6 @@ ALTER TABLE ONLY public.password_reset_tokens
 
 ALTER TABLE ONLY public.pincode_lookup
     ADD CONSTRAINT pincode_lookup_pkey PRIMARY KEY (pincode, statecode, citynamecode, countrycode);
-
-
---
--- Name: ref_accessrole ref_accessrole_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.ref_accessrole
-    ADD CONSTRAINT ref_accessrole_pkey PRIMARY KEY (ref_accessroleid);
 
 
 --
@@ -1345,6 +1320,14 @@ ALTER TABLE ONLY public.user_tenants
 
 
 --
+-- Name: userpartymapping userpartymapping_role_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.userpartymapping
+    ADD CONSTRAINT userpartymapping_role_id_fkey FOREIGN KEY (role_id) REFERENCES public.ref_role(roleid) ON UPDATE RESTRICT ON DELETE RESTRICT;
+
+
+--
 -- Name: userpartymapping userpartymapping_userid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1447,12 +1430,6 @@ ALTER TABLE public.password_reset_tokens ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.pincode_lookup ENABLE ROW LEVEL SECURITY;
-
---
--- Name: ref_accessrole; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.ref_accessrole ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: ref_activitytype; Type: ROW SECURITY; Schema: public; Owner: -
