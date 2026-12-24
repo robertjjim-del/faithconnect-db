@@ -1,0 +1,30 @@
+# Settings for hosting FaithConnect on Render: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: faithconnect
+    runtime: python
+    region: frankfurt
+    plan: 0.5c-512mb
+    branch: main
+    buildCommand: pip install -r requirements.txt -r mobile_app/requirements.txt
+    startCommand: python -m app.web
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      # Render makes this up, and nobody needs to know it.
+      - key: SECRET_KEY
+        generateValue: true
+      # Render asks for these when the service is created. Never write them here.
+      - key: DATABASE_URL
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: MAIL_FROM
+        sync: false

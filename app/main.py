@@ -1,3 +1,5 @@
+import os
+
 from fastapi import FastAPI
 
 # Route modules for tenant/admin operations and authentication/login flows.
@@ -12,7 +14,8 @@ logger = get_logger(__name__)
 
 # Instantiate the root FastAPI application (entry point for Uvicorn).
 logger.info("Creating FastAPI app")
-app = FastAPI()
+# The API pages (/docs) are for development, so they are off on Render, which sets RENDER.
+app = FastAPI(openapi_url=None if os.getenv("RENDER") else "/openapi.json")
 
 # Register all API routers so their endpoints are exposed under `app`.
 logger.info("Registering routers")

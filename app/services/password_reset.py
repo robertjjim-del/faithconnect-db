@@ -133,9 +133,9 @@ def request_password_reset(
     db.add(record)
     db.commit()
 
-    base_url = os.getenv(
-        "RESET_LINK_BASE_URL", "http://127.0.0.1:8550/reset-password"
-    )
+    # Render sets RENDER_EXTERNAL_URL to the service's own web address.
+    app_url = os.getenv("RENDER_EXTERNAL_URL") or "http://127.0.0.1:8550"
+    base_url = os.getenv("RESET_LINK_BASE_URL") or f"{app_url}/reset-password"
     reset_url = _build_reset_url(base_url, raw_token)
     send_later(_send_reset_email, user.username, reset_url, ttl_minutes)
 

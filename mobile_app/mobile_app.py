@@ -1,4 +1,6 @@
 import argparse
+import logging
+from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
 import flet as ft
@@ -56,6 +58,19 @@ def home_labels(data: dict, username: str, is_admin: bool) -> dict:
     }
 
 
+def error_message(resp: httpx.Response) -> str:
+    """Return the backend's explanation of a refused request, in plain words."""
+    try:
+        detail = resp.json()["detail"]
+    except (ValueError, KeyError, TypeError):
+        detail = None
+    if isinstance(detail, str):
+        return detail
+    if resp.status_code == 422:
+        return "Please check what you entered and try again."
+    return f"Something went wrong ({resp.status_code}). Please try again."
+
+
 def reset_token_from_route(route: str | None) -> str | None:
     """Return the token when the app was opened from a password-reset email link."""
     parts = urlsplit(route or "")
@@ -80,6 +95,40 @@ def main(page: ft.Page):
         "is_admin": False,
         "labels": {"welcome": "", "person": ""},
     }
+
+    def api_client() -> httpx.Client:
+        """Return a connection to the backend.
+
+        It passes on the visitor's address, because all calls come from this app
+        when it runs in the browser. The backend limits attempts per address.
+        """
+        address = page.client_ip
+        return httpx.Client(timeout=10.0, headers={"X-Forwarded-For": address} if address else {})
+
+    busy = Lock()
+
+    def in_background(handler):
+        """Make an event handler that runs `handler` on its own thread.
+
+        Use it for everything that calls the backend. All visitors share one
+        thread for events in the browser version, so a handler that waits there
+        would freeze the app for everyone. Taps are ignored while one is running.
+        """
+        def work(*args):
+            try:
+                handler(*args)
+            except Exception:
+                logging.getLogger("faithconnect").exception("A screen action failed")
+                spinner.visible = False
+                set_status("Something went wrong. Please try again.", ft.Colors.RED_700)
+            finally:
+                busy.release()
+
+        def start(*args):
+            if busy.acquire(blocking=False):
+                page.run_thread(work, *args)
+
+        return start
 
     status_text = ft.Text("", selectable=True)
     spinner = ft.ProgressRing(visible=False)
@@ -163,7 +212,10 @@ def main(page: ft.Page):
         page.appbar = ft.AppBar(
             title=ft.Text(title, size=20, weight=ft.FontWeight.W_500),
             leading=ft.IconButton(
-                ft.Icons.ARROW_BACK, icon_color=ft.Colors.WHITE, tooltip="Back", on_click=on_back
+                ft.Icons.ARROW_BACK,
+                icon_color=ft.Colors.WHITE,
+                tooltip="Back",
+                on_click=in_background(on_back),
             ) if on_back else None,
             automatically_imply_leading=False,
             center_title=False,
@@ -236,7 +288,7 @@ def main(page: ft.Page):
         spinner.visible = True
         page.update()
         try:
-            with httpx.Client(timeout=10.0) as client:
+            with api_client() as client:
                 resp = client.request(
                     method,
                     f"{API_BASE}{path}",
@@ -255,17 +307,12 @@ def main(page: ft.Page):
             handle_logout(None)
             set_status("Please sign in again.", ft.Colors.RED_700)
             return None
-        try:
-            detail = resp.json()["detail"]
-        except (ValueError, KeyError, TypeError):
-            detail = None
-        set_status(
-            detail if isinstance(detail, str) else f"Something went wrong ({resp.status_code}).",
-            ft.Colors.RED_700,
-        )
+        set_status(error_message(resp), ft.Colors.RED_700)
         return None
 
-    members = MemberScreens(page, call_api, on_open_member=show_member_details)
+    members = MemberScreens(
+        page, call_api, in_background, on_open_member=show_member_details
+    )
 
     def handle_logout(_e):
         session["token"] = None
@@ -326,17 +373,14 @@ def main(page: ft.Page):
         }
 
         try:
-            with httpx.Client(timeout=10.0) as client:
+            with api_client() as client:
                 resp = client.post(f"{API_BASE}{LOGIN_PATH}", json=payload)
 
                 if resp.is_success:
                     login_password.value = ""
                     start_session(resp.json(), client)
                 else:
-                    set_status(
-                        f"Login failed ({resp.status_code}):\n{resp.text}",
-                        ft.Colors.RED_700,
-                    )
+                    set_status(error_message(resp), ft.Colors.RED_700)
         except httpx.HTTPError as exc:
             set_status(f"Connection error: {exc}", ft.Colors.RED_700)
         finally:
@@ -402,7 +446,7 @@ def main(page: ft.Page):
             headers["Authorization"] = f"Bearer {session['token']}"
 
         try:
-            with httpx.Client(timeout=10.0) as client:
+            with api_client() as client:
                 resp = client.post(
                     f"{API_BASE}{REGISTER_PATH}",
                     json=payload,
@@ -423,10 +467,7 @@ def main(page: ft.Page):
                 reg_firstname.value = ""
                 reg_lastname.value = ""
             else:
-                set_status(
-                    f"Error ({resp.status_code}):\n{resp.text}",
-                    ft.Colors.RED_700,
-                )
+                set_status(error_message(resp), ft.Colors.RED_700)
         except httpx.HTTPError as exc:
             set_status(f"Connection error: {exc}", ft.Colors.RED_700)
         finally:
@@ -443,7 +484,7 @@ def main(page: ft.Page):
         set_status("Sending reset link...")
 
         try:
-            with httpx.Client(timeout=10.0) as client:
+            with api_client() as client:
                 resp = client.post(
                     f"{API_BASE}{FORGOT_PASSWORD_PATH}",
                     json={"username": email},
@@ -455,10 +496,7 @@ def main(page: ft.Page):
                     ft.Colors.GREEN_700,
                 )
             else:
-                set_status(
-                    f"Request failed ({resp.status_code}):\n{resp.text}",
-                    ft.Colors.RED_700,
-                )
+                set_status(error_message(resp), ft.Colors.RED_700)
         except httpx.HTTPError as exc:
             set_status(f"Connection error: {exc}", ft.Colors.RED_700)
         finally:
@@ -480,7 +518,7 @@ def main(page: ft.Page):
         spinner.visible = True
         set_status("Saving your new password...")
         try:
-            with httpx.Client(timeout=10.0) as client:
+            with api_client() as client:
                 resp = client.post(
                     f"{API_BASE}{RESET_PASSWORD_PATH}",
                     json={"token": reset_token_from_route(page.route), "new_password": password},
@@ -496,10 +534,7 @@ def main(page: ft.Page):
                         ft.Colors.RED_700,
                     )
                 else:
-                    set_status(
-                        f"Something went wrong ({resp.status_code}). Please try again.",
-                        ft.Colors.RED_700,
-                    )
+                    set_status(error_message(resp), ft.Colors.RED_700)
         except httpx.HTTPError as exc:
             set_status(f"Connection error: {exc}", ft.Colors.RED_700)
         finally:
@@ -521,7 +556,7 @@ def main(page: ft.Page):
                 content=ft.Button(
                     content=ft.Text("Login"),
                     icon=ft.Icons.LOGIN,
-                    on_click=handle_login,
+                    on_click=in_background(handle_login),
                 ),
                 width=350,
             ),
@@ -544,7 +579,7 @@ def main(page: ft.Page):
                 content=ft.Button(
                     content=ft.Text("Send Reset Link"),
                     icon=ft.Icons.LOCK_RESET,
-                    on_click=handle_forgot_password,
+                    on_click=in_background(handle_forgot_password),
                 ),
                 width=350,
             ),
@@ -580,7 +615,7 @@ def main(page: ft.Page):
                 height=50,
                 bgcolor=BLUE,
                 color=ft.Colors.WHITE,
-                on_click=handle_reset_password,
+                on_click=in_background(handle_reset_password),
             ),
             ft.TextButton("Ask for a new link", on_click=show_forgot_password),
         ],
@@ -611,7 +646,7 @@ def main(page: ft.Page):
         )
 
     members_card = home_card(
-        ft.Icons.PEOPLE_OUTLINE, "Members", members_summary, show_members
+        ft.Icons.PEOPLE_OUTLINE, "Members", members_summary, in_background(show_members)
     )
     admin_register_card = home_card(
         ft.Icons.PERSON_ADD_ALT,
@@ -629,7 +664,7 @@ def main(page: ft.Page):
             members_card,
             admin_register_card,
             ft.Container(height=8),
-            ft.OutlinedButton("Log out", icon=ft.Icons.LOGOUT, height=48, on_click=handle_logout),
+            ft.OutlinedButton("Log out", icon=ft.Icons.LOGOUT, height=48, on_click=in_background(handle_logout)),
         ],
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         spacing=12,
@@ -653,7 +688,7 @@ def main(page: ft.Page):
                 height=50,
                 bgcolor=BLUE,
                 color=ft.Colors.WHITE,
-                on_click=handle_register,
+                on_click=in_background(handle_register),
             ),
         ],
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,

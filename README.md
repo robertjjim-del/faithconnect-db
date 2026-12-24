@@ -191,6 +191,25 @@ The link needs the app running in the browser: `python mobile_app/mobile_app.py 
 | `RESET_LINK_BASE_URL` | Page the link opens. Default `http://127.0.0.1:8550/reset-password`, which works only on the computer that runs the app. |
 | `RESET_TOKEN_EXPIRE_MINUTES` | How long the link works. Default `30`. |
 
+After 10 wrong passwords in 15 minutes, an account has to wait before the next try. A new password from a reset link works straight away. Reset emails are limited to 5 an hour for each account. There are also limits for each internet address, in `app/core/rate_limit.py`.
+
+## Hosting on Render
+
+`python -m app.web` runs the backend and the app as one web service. The app opens at `/` and the backend answers under `/api`. `render.yaml` holds the settings for [Render](https://render.com), in the Frankfurt region on the plan with 0.5 CPU and 512 MB.
+
+1. In the [Render dashboard](https://dashboard.render.com), choose **New**, then **Blueprint**, and connect this repository.
+2. Render asks for the settings below. Type them into Render only, never into a file in this repository.
+3. Create the service. When it is live, open its web address and sign in.
+
+| Setting | Value |
+| :--- | :--- |
+| `DATABASE_URL` | The **Session pooler** address from **Connect** in Supabase. Its host ends in `pooler.supabase.com`. The direct address does not work from Render, which has no IPv6. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM` | The same as in your `.env`. |
+
+Render makes up `SECRET_KEY` itself. Reset links use the service's own web address. If you add your own domain, set `RESET_LINK_BASE_URL` to `https://<your domain>/reset-password`.
+
+Every change merged into `main` goes live by itself, and signs everyone out. Run only one instance, because sign-ins and the limits on attempts are kept in memory.
+
 ## Schema Maintenance Notes
 
 - Full SQL DDL lives in `schema.sql` (live structure as of 2026-12-23, in the layout of `pg_dump --schema-only --schema=public --no-owner --no-privileges`).
