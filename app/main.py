@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 
 # Route modules for tenant/admin operations and authentication/login flows.
-from app.api import tenants
+from app.api import members, tenants
 from app.api.auth import router as auth_router
 
 # Shared application logger configured in app/core/logger.py.
@@ -18,6 +18,7 @@ app = FastAPI()
 logger.info("Registering routers")
 app.include_router(tenants.router)
 app.include_router(auth_router)
+app.include_router(members.router)
 
 # Future invite-link flow:
 # Register a public invite-resolution router here (e.g. GET /invites/resolve?token=...)

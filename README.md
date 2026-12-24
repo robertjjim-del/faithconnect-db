@@ -164,11 +164,32 @@ erDiagram
 
 ## Admin Accounts
 
-Only a logged-in admin can create accounts through `POST /register`. An admin is a user whose row in `user_tenants` has the "Platform Admin" role. To create the first admin of a new database, or to make an existing account an admin, run this from the project root on a computer that has the `.env` file:
+Only a logged-in admin can create accounts through `POST /register`. Each new account is linked to that admin's own church in `user_tenants`, without a role, which the app shows as "Member". An admin is a user whose row in `user_tenants` has the "Platform Admin" role. To create the first admin of a new database, or to make an existing account an admin, run this from the project root on a computer that has the `.env` file:
 
 ```
 python -m app.create_admin --username you@example.com
 ```
+
+New accounts get the "Member" role, which gives no admin access.
+
+In the app, admins can list the members of their own church, change a member's role, and deactivate or reactivate an account. The routes are in `app/api/members.py`. An admin cannot change their own role or status, and cannot deactivate someone who also belongs to another church, because the account status is shared by all of a person's churches.
+
+## Password Reset
+
+1. The member taps **Forgot Password** in the app and enters their email address.
+2. They get an email with a link that works once and expires in 30 minutes.
+3. The link opens the app in the browser on the "Choose a new password" page.
+4. After saving, they are signed in and see their home screen.
+
+The link needs the app running in the browser: `python mobile_app/mobile_app.py --web`. Settings in `.env`:
+
+| Setting | Meaning |
+| :--- | :--- |
+| `SMTP_HOST`, `SMTP_PORT` | Mail server, for example `smtp.gmail.com` and `587`. Without `SMTP_HOST` no email is sent, and the link is written to the backend log instead. |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | Mail account. Gmail needs an app password, not the normal one. |
+| `MAIL_FROM` | Sender address shown in the email. |
+| `RESET_LINK_BASE_URL` | Page the link opens. Default `http://127.0.0.1:8550/reset-password`, which works only on the computer that runs the app. |
+| `RESET_TOKEN_EXPIRE_MINUTES` | How long the link works. Default `30`. |
 
 ## Schema Maintenance Notes
 

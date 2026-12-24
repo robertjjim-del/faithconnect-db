@@ -53,15 +53,18 @@ class AuthService:
         self.db = db
         self.repo = UserRepository(db)
 
-    def register(self, register_request) -> User:
+    def register(self, register_request, tenant_id: str | None = None) -> User:
         """Create a new user account after checking for duplicate usernames.
 
         What it does:
             Normalizes the username/email, rejects duplicates with `ValueError`,
-            hashes the password, and persists the new `User` row.
+            hashes the password, and persists the new `User` row. When
+            `tenant_id` is given, also links the user to that church.
 
         Usage:
-            Called by `POST /register` in `app/api/auth.py`.
+            Called by `POST /register` in `app/api/auth.py`, which passes the
+            admin's own church. `app/create_admin.py` leaves `tenant_id` out and
+            adds the link itself, with the admin role.
         """
         normalized_username = register_request.username.strip().lower()
 
@@ -81,7 +84,7 @@ class AuthService:
         )
 
         logger.info("Registering user username=%s", normalized_username)
-        return self.repo.create(user)
+        return self.repo.create(user, tenant_id=tenant_id)
 
     def login(self, username: str, password: str) -> dict | None:
         """Verify credentials and return the user's details, role and Bearer token.
@@ -110,6 +113,15 @@ class AuthService:
             logger.warning("Login refused for inactive userid=%s", user.userid)
             raise AccountDisabledError
 
+        return self.start_session(user)
+
+    def start_session(self, user: User) -> dict:
+        """Record the sign-in and return the user's details, role and Bearer token.
+
+        Usage:
+            Only for a user who has just proved who they are, with a password or
+            with a valid password-reset link.
+        """
         user.lastlogindate = datetime.now(timezone.utc)
         self.db.commit()
         self.db.refresh(user)
@@ -136,6 +148,7 @@ class AuthService:
                 "lastname": user.lastname,
             },
             "tenant_id": membership["tenant_id"],
+            "tenant_name": membership["tenant_name"],
             "role": membership["role"],
             "role_name": membership["role_name"],
             "token": token,

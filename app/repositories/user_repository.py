@@ -7,9 +7,11 @@ Created on Wed May 20 21:53:57 2026
 
 import uuid
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.models.user import User
+from app.services.roles import MEMBER_ROLE_NAME
 
 
 # ==============================================================================
@@ -27,10 +29,8 @@ class UserRepository:
         user = repo.get_by_username("member@example.com")
 
     Maintenance note for graduates:
-        - `create()` commits and refreshes immediately. If future onboarding
-          flows must atomically create both a `User` and a tenant membership
-          row, consider adding an explicit `commit: bool = True` parameter or
-          handling transactions in the service layer.
+        - `create()` saves the user and the church link in one commit, so a
+          failure cannot leave an account without its church.
     """
 
     def __init__(self, db: Session) -> None:
@@ -46,9 +46,27 @@ class UserRepository:
         """Fetch a user by primary key, or `None` if not found."""
         return self.db.get(User, uuid.UUID(str(user_id)))
 
-    def create(self, user: User) -> User:
-        """Persist a new `User` ORM instance and refresh DB-generated fields."""
+    def create(self, user: User, tenant_id: str | None = None) -> User:
+        """Persist a new `User`, linked to a church when `tenant_id` is given.
+
+        The link gets the Member role, which gives no admin access. It stays empty,
+        with the same effect, if `ref_role` has no Member role.
+        """
         self.db.add(user)
+        if tenant_id is not None:
+            self.db.flush()
+            self.db.execute(
+                text(
+                    "INSERT INTO public.user_tenants (userid, tenantid, role_id) "
+                    "VALUES (CAST(:user_id AS uuid), CAST(:tenant_id AS uuid), "
+                    "(SELECT roleid FROM public.ref_role WHERE rolename = :role_name))"
+                ),
+                {
+                    "user_id": str(user.userid),
+                    "tenant_id": str(tenant_id),
+                    "role_name": MEMBER_ROLE_NAME,
+                },
+            )
         self.db.commit()
         self.db.refresh(user)
         return user
