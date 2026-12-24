@@ -16,7 +16,7 @@ SCHEMA = (Path(__file__).parents[1] / "schema.sql").read_text(encoding="utf-8")
 # Settings and commands that belong to pg_dump and psql, not to the tables.
 SCHEMA = re.sub(r"(?m)^(SET |SELECT pg_catalog|CREATE SCHEMA|COMMENT ON SCHEMA|\\).*$", "", SCHEMA)
 LOOKUPS = """
-INSERT INTO ref_status VALUES (1, 'Active');
+INSERT INTO ref_status VALUES (1, 'Active'), (3, 'Pending');
 INSERT INTO ref_role VALUES (1, 'Pastor'), (26, 'Platform Admin'), (27, 'Member');
 INSERT INTO ref_partytype VALUES (1, 'Church'), (14, 'Individual');
 INSERT INTO ref_relationshiptype VALUES (3, 'Branch Of'), (19, 'Wife Of'), (20, 'Child Of');
@@ -106,6 +106,19 @@ def church(db):
                 m["first_name"]: m
                 for m in self.admin("GET", f"/admin/members/{who.id}/family")["members"]
             }
+
+        def ask(self, who, body, expect=None):
+            return who("POST", "/directory/my-family", body, expect)
+
+        def requests(self):
+            found = self.admin("GET", "/admin/family-requests")["requests"]
+            return {r["first_name"]: r for r in found}
+
+        def approve(self, name, login=None, expect=None):
+            request = self.requests()[name]
+            return self.admin(
+                "POST", f"/admin/family-requests/{request['party_id']}/approve",
+                {"changed_at": request["changed_at"], "user_id": login and login.id}, expect)
 
         def page(self, name="Joseph Fernandes"):
             found = [p for p in self.grace("GET", "/directory") if p["name"] == name]
@@ -368,3 +381,126 @@ def test_audit_fields_say_who_added_and_changed_what(church, db):
     church.admin("POST", f"/admin/family/{me}/hide")
     row = stamps("party_directorychoice", me, "updateddate")[0]
     assert (row.by, row.changed_by) == (joseph, admin)
+
+
+# --- Members add their own family, and an admin approves ---
+def test_nobody_added_by_a_member_is_shown_before_an_admin_approves(church, db):
+    church.joseph.list_me(address=ADDRESS, show_address=True)
+    church.ask(church.joseph, {**ANITA, "show_address": False})
+    young = {k: v for k, v in MARIA.items() if k not in ("how_agreed", "agreed_date")}
+    mine = church.ask(church.joseph, young)["members"]
+    assert [(m["name"], m["relationship"], m["is_waiting"]) for m in mine] == [
+        ("Anita Fernandes", "wife", True), ("Maria Fernandes", "child", True)]
+    for who in (church.joseph, church.grace):
+        assert who("GET", "/directory") == [
+            {"party_id": who("GET", "/directory")[0]["party_id"], "name": "Joseph Fernandes", "family": []}]
+    page = church.page()
+    assert (len(page["adults"]), page["children"], page["addresses"]) == (1, [], [SHOWN])
+    church.grace("GET", f"/directory/{mine[0]['party_id']}", expect=404)
+    assert church.joseph("GET", "/directory/me")["children"] == []
+
+    anita, maria = church.requests().values()
+    assert (anita["family_of"], anita["requested_by"], anita["relationship"], anita["mobile"],
+            anita["how_agreed"], anita["agreed_date"]) == (
+        "Joseph Fernandes", "Joseph Fernandes", "wife", "07700 900187", "In person", "2026-12-20")
+    assert (maria["how_agreed"], maria["agreed_date"]) == ("In the app", str(date.today()))
+    church.approve("Maria")
+    assert church.page()["children"] == ["Maria"]
+    church.approve("Anita")
+    page = church.page()
+    assert [a["name"] for a in page["adults"]] == ["Joseph Fernandes", "Anita Fernandes"]
+    assert page["addresses"] == []  # Anita did not agree to that.
+    assert church.requests() == {}
+    db.commit()
+    assert db.execute(text("SELECT createdby::text, lastupdatedby::text FROM party WHERE partyname = "
+                           "'Anita Fernandes'")).one() == (church.joseph.id, church.admin.id)
+
+
+def test_a_member_changes_a_request_only_while_it_waits(church):
+    church.ask(church.joseph, ANITA)
+    seen = church.requests()["Anita"]
+    path = f"/directory/my-family/{seen['party_id']}"
+    changed = {**ANITA, "mobile": "07700 900188"}
+    assert church.joseph("PUT", path, changed)["members"][0]["mobile"] == "07700 900188"
+    # The admin had the old details on the screen.
+    approve = f"/admin/family-requests/{seen['party_id']}/approve"
+    assert "changed" in church.admin("POST", approve, {"changed_at": seen["changed_at"]}, expect=409)
+    church.grace("PUT", path, changed, expect=404)
+    church.grace("DELETE", path, expect=404)
+
+    church.approve("Anita")
+    assert "no longer waiting" in church.joseph("PUT", path, changed, expect=409)
+    assert "no longer waiting" in church.joseph("DELETE", path, expect=409)
+    assert "no longer waiting" in church.admin(
+        "POST", f"/admin/family-requests/{seen['party_id']}/decline", expect=409)
+    # Anita's details are her own from now on.
+    assert church.joseph("GET", "/directory/my-family")["members"] == [
+        {"party_id": seen["party_id"], "relationship": "wife", "name": "Anita Fernandes",
+         "is_waiting": False}]
+
+
+def test_a_cancelled_or_declined_request_leaves_nothing_behind(church, db):
+    church.ask(church.joseph, MARIA)
+    church.approve("Maria")
+    for by_admin in (True, False):
+        church.ask(church.joseph, ANITA)
+        anita = church.requests()["Anita"]["party_id"]
+        if by_admin:
+            church.admin("POST", f"/admin/family-requests/{anita}/decline")
+        else:
+            church.joseph("DELETE", f"/directory/my-family/{anita}")
+        for table in ("party", "address", "partymode_of_contact", "party_directorychoice"):
+            assert db.execute(text(f"SELECT count(*) FROM {table} WHERE partyid = :id"),
+                              {"id": anita}).scalar() == 0
+        assert db.execute(text("SELECT count(*) FROM partyrelationship")).scalar() == 1
+        db.commit()
+    assert [m["name"] for m in church.joseph("GET", "/directory/my-family")["members"]] == [
+        "Maria Fernandes"]
+
+
+def test_approving_someone_who_has_a_login(church):
+    church.joseph.list_me()
+    church.grace.list_me(mobile="07700 900163")
+    church.ask(church.joseph, MARIA)
+    church.ask(church.joseph, {**ANITA, "first_name": "Grace", "email": "Grace@x.org"})
+    assert church.requests()["Grace"]["suggested_user_id"] == church.grace.id
+    # Refused, and the request is still there.
+    church.approve("Grace", login=church.joseph, expect=409)
+    church.approve("Grace", login=church.grace)
+    page = church.page()
+    # Her own choices count, not what Joseph entered.
+    assert [(a["name"], a["mobile"]) for a in page["adults"]] == [
+        ("Joseph Fernandes", None), ("Grace Okafor", None)]
+    assert "Grace Fernandes" not in church.grace.names()
+    church.approve("Maria")
+    assert [c["name"] for c in church.grace("GET", "/directory/me")["children"]] == ["Maria"]
+    # Now the family is hers as well.
+    assert [m["name"] for m in church.grace("GET", "/directory/my-family")["members"]] == [
+        "Joseph Fernandes", "Maria Fernandes"]
+
+
+def test_what_a_member_may_ask_for(church, db):
+    # Agreement is needed, and an existing login cannot be claimed.
+    assert "how and when" in church.ask(church.joseph, {**ANITA, "how_agreed": ""}, 409)
+    response = church.joseph.client.post(
+        "/directory/my-family", headers=church.joseph.headers,
+        json={"relationship": "wife", "user_id": church.grace.id})
+    assert response.status_code == 422
+    church.ask(church.joseph, ANITA)
+    church.ask(church.joseph, {**ANITA, "first_name": "Eve"}, 409)
+    for method, path in (("GET", ""), ("POST", "/1/approve"), ("POST", "/1/decline")):
+        body = {"changed_at": "2026-12-24T00:00:00Z"} if "approve" in path else None
+        church.joseph(method, f"/admin/family-requests{path}", body, expect=403)
+    church.add(church.joseph, {"relationship": "child", "user_id": church.grace.id,
+                               "is_under_18": True})
+    assert "under 18" in church.ask(church.grace, MARIA, 409)
+
+    request = church.requests()["Anita"]
+    add_second_church(db)
+    other = Person.__new__(Person)
+    other.client = church.joseph.client
+    other.sign_in("admin2@x.org")
+    assert other("GET", "/admin/family-requests")["requests"] == []
+    path = f"/admin/family-requests/{request['party_id']}"
+    other("POST", f"{path}/approve", {"changed_at": request["changed_at"]}, expect=404)
+    other("POST", f"{path}/decline", expect=404)

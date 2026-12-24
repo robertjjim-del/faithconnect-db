@@ -2,7 +2,7 @@
 
 import re
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, EmailStr, Field, StringConstraints
@@ -58,7 +58,7 @@ class ListingUpdate(Details):
 
 
 class FamilyMemberDetails(Details):
-    """Someone without an app login, as an admin enters them."""
+    """Someone without an app login, as an admin or their family enters them."""
 
     first_name: Text
     last_name: Text
@@ -78,3 +78,12 @@ class LinkedFamilyMember(BaseModel):
     relationship: Literal["husband", "wife", "child"]
     user_id: uuid.UUID
     is_under_18: bool = Field(False, description="Only for a child")
+
+
+class Approval(BaseModel):
+    """An admin's yes to someone added by a member."""
+
+    # From the request the admin looked at, so that a later change is not approved unseen.
+    changed_at: datetime
+    # The login of this person, if they have one already.
+    user_id: uuid.UUID | None = None

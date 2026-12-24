@@ -180,6 +180,7 @@ def main(page: ft.Page):
     welcome_church_text = ft.Text("", size=26, weight=ft.FontWeight.BOLD, color=INK)
     welcome_user_text = ft.Text("", size=16, color=MUTED)
     members_summary = ft.Text("", size=14, color=MUTED)
+    requests_summary = ft.Text("", size=14, color=MUTED)
 
     def set_status(message: str, color=ft.Colors.BLUE_GREY_700):
         status_text.value = message
@@ -249,11 +250,15 @@ def main(page: ft.Page):
     def show_home(_e=None):
         welcome_church_text.value = session["labels"]["welcome"]
         welcome_user_text.value = session["labels"]["person"]
-        members_card.visible = admin_register_card.visible = session["is_admin"]
+        for admin_card in (members_card, requests_card, admin_register_card):
+            admin_card.visible = session["is_admin"]
         members_summary.value = "See who is registered"
+        requests_summary.value = "Approve people added by members"
         show_screen(home_view, "FaithConnect")
         if session["is_admin"] and members.load():
             members_summary.value = summary(members.members)
+            if directory.load_requests():
+                requests_summary.value = directory.requests_summary()
             page.update()
 
     def show_members(_e=None):
@@ -295,8 +300,23 @@ def main(page: ft.Page):
                 directory.admin_family_view, "Family", on_back=lambda _e: show_member_details()
             )
 
+    def show_my_family(_e=None):
+        if directory.load_my_family():
+            show_screen(directory.my_family_view, "My family", on_back=show_home)
+
+    def show_requests(_e=None):
+        if directory.load_requests():
+            show_screen(directory.requests_view, "Family requests", on_back=show_home)
+
     def show_family_form(title: str):
-        show_screen(directory.form_view, title, on_back=show_admin_family)
+        show_screen(directory.form_view, title, on_back=close_family_form)
+
+    def close_family_form(_e=None):
+        {
+            "admin_family": show_admin_family,
+            "my_family": show_my_family,
+            "requests": show_requests,
+        }[directory.form_parent]()
 
     def show_admin_register(_e=None, on_back=None):
         if not session["is_admin"]:
@@ -339,7 +359,7 @@ def main(page: ft.Page):
     directory = DirectoryScreens(
         page, call_api, in_background,
         on_open_family=show_family, on_open_form=show_family_form,
-        on_form_closed=show_admin_family,
+        on_form_closed=close_family_form,
     )
 
     def handle_logout(_e):
@@ -677,6 +697,9 @@ def main(page: ft.Page):
     members_card = home_card(
         ft.Icons.PEOPLE_OUTLINE, "Members", members_summary, in_background(show_members)
     )
+    requests_card = home_card(
+        ft.Icons.HOW_TO_REG, "Family requests", requests_summary, in_background(show_requests)
+    )
     admin_register_card = home_card(
         ft.Icons.PERSON_ADD_ALT,
         "Register member",
@@ -702,7 +725,14 @@ def main(page: ft.Page):
                 ft.Text("Choose what others can see", size=14, color=MUTED),
                 in_background(show_my_listing),
             ),
+            home_card(
+                ft.Icons.FAMILY_RESTROOM,
+                "My family",
+                ft.Text("Add your husband, wife or children", size=14, color=MUTED),
+                in_background(show_my_family),
+            ),
             members_card,
+            requests_card,
             admin_register_card,
             ft.Container(height=8),
             ft.OutlinedButton("Log out", icon=ft.Icons.LOGOUT, height=48, on_click=in_background(handle_logout)),
