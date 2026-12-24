@@ -1,6 +1,6 @@
 # Flet client packages. Install with: pip install -r mobile_app/requirements.txt
-flet>=0.80,<1
+flet==0.86.5
 # For `python mobile_app/mobile_app.py --web`, which password-reset links open.
-flet-web>=0.80,<1
+flet-web==0.86.5
 fastapi>=0.115.12,<0.145
 httpx>=0.27,<1

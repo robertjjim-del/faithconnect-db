@@ -190,6 +190,24 @@ The link needs the app running in the browser: `python mobile_app/mobile_app.py 
 | `RESET_LINK_BASE_URL` | Page the link opens. Default `http://127.0.0.1:8550/reset-password`, which works only on the computer that runs the app. |
 | `RESET_TOKEN_EXPIRE_MINUTES` | How long the link works. Default `30`. |
 
+After 10 wrong passwords in 15 minutes, an account has to wait before the next try. A new password from a reset link works straight away. Reset emails are limited to 5 an hour for each account. There are also limits for each internet address, in `app/core/rate_limit.py`.
+
+## Hosting on Render
+
+`python -m app.web` runs the backend and the app as one web service. The app opens at `/` and the backend answers under `/api`. `render.yaml` holds the settings for [Render](https://render.com), in the Frankfurt region.
+
+1. In the [Render dashboard](https://dashboard.render.com), choose **New**, then **Blueprint**, and connect this repository.
+2. Render asks for `DATABASE_URL`. Use the **Session pooler** address from **Connect** in Supabase. Its host ends in `pooler.supabase.com`. The direct address does not work from Render, which has no IPv6. Type it into Render only, never into a file in this repository.
+3. Create the service. When it is live, open its web address and sign in.
+
+It starts on Render's free plan, for trying it out. The free service sleeps after 15 minutes without visitors and takes about a minute to wake. It cannot send email through ports 25, 465 or 587, so **Forgot Password** says that reset emails are not switched on.
+
+For real use, change `plan` in `render.yaml` to `0.5c-512mb`, which is a paid plan. Then add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `MAIL_FROM` under **Environment** in Render, with the same values as in your `.env`.
+
+Render makes up `SECRET_KEY` itself. Reset links use the service's own web address. If you add your own domain, set `RESET_LINK_BASE_URL` to `https://<your domain>/reset-password`.
+
+Every change merged into `main` goes live by itself, and signs everyone out. Run only one instance, because sign-ins and the limits on attempts are kept in memory.
+
 ## Schema Maintenance Notes
 
 - Scripts for changes to the live database are in `database/changes`. The top of each file says whether it has been applied.
