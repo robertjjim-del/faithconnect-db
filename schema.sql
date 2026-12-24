@@ -58,13 +58,27 @@ COMMENT ON TABLE public.activitiesassignment IS 'Planned activity slots linked t
 
 
 --
+-- Name: activitiesassignment_activitiesassignmentid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.activitiesassignment ALTER COLUMN activitiesassignmentid ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.activitiesassignment_activitiesassignmentid_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: activityassignment_individual; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.activityassignment_individual (
     activitiesassignmentid integer NOT NULL,
     partyid integer NOT NULL,
-    assignmentdate date
+    assignmentdate date NOT NULL
 );
 
 
@@ -86,7 +100,8 @@ CREATE TABLE public.address (
     address2 character varying,
     citynamecode character varying NOT NULL,
     statecode character varying NOT NULL,
-    countrycode character varying NOT NULL
+    countrycode character varying NOT NULL,
+    partyid integer NOT NULL
 );
 
 
@@ -95,6 +110,20 @@ CREATE TABLE public.address (
 --
 
 COMMENT ON TABLE public.address IS 'Physical street addresses for parties, linked to city, state, country, and postal/pincode lookup values.';
+
+
+--
+-- Name: address_addressid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.address ALTER COLUMN addressid ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.address_addressid_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 
 --
@@ -159,6 +188,20 @@ COMMENT ON TABLE public.individual_compliance IS 'Compliance and vetting records
 
 
 --
+-- Name: individual_compliance_individualcomplianceid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.individual_compliance ALTER COLUMN individualcomplianceid ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.individual_compliance_individualcomplianceid_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: party; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -197,9 +240,9 @@ ALTER TABLE public.party ALTER COLUMN partyid ADD GENERATED ALWAYS AS IDENTITY (
 --
 
 CREATE TABLE public.party_religiousprofile (
-    party_religiousprofileid character(18) NOT NULL,
+    party_religiousprofileid integer NOT NULL,
     partyid integer NOT NULL,
-    denominationid integer NOT NULL,
+    denominationid integer,
     religionid integer NOT NULL,
     legalname character varying,
     yearfounded integer,
@@ -217,6 +260,20 @@ CREATE TABLE public.party_religiousprofile (
 --
 
 COMMENT ON TABLE public.party_religiousprofile IS 'Extended faith, governance, mission, and registration details (such as charity, CIC, or trust numbers) for a party.';
+
+
+--
+-- Name: party_religiousprofile_party_religiousprofileid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.party_religiousprofile ALTER COLUMN party_religiousprofileid ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.party_religiousprofile_party_religiousprofileid_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 
 --
@@ -257,6 +314,20 @@ COMMENT ON TABLE public.partymode_of_contact IS 'Contact endpoints (email, phone
 
 
 --
+-- Name: partymode_of_contact_contactid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partymode_of_contact ALTER COLUMN contactid ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.partymode_of_contact_contactid_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: partyrelationship; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -275,6 +346,20 @@ CREATE TABLE public.partyrelationship (
 --
 
 COMMENT ON TABLE public.partyrelationship IS 'Hierarchical or affiliation relationships between parent and child parties over an effective date range.';
+
+
+--
+-- Name: partyrelationship_partyrelationshipid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partyrelationship ALTER COLUMN partyrelationshipid ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.partyrelationship_partyrelationshipid_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 
 --
@@ -298,6 +383,20 @@ COMMENT ON TABLE public.partyroleassignment IS 'Assignments of individuals (part
 
 
 --
+-- Name: partyroleassignment_partyroleassignment_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partyroleassignment ALTER COLUMN partyroleassignment ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.partyroleassignment_partyroleassignment_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: partyservice; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -313,6 +412,20 @@ CREATE TABLE public.partyservice (
 --
 
 COMMENT ON TABLE public.partyservice IS 'Services or recurring programs offered by a party, linked to service types.';
+
+
+--
+-- Name: partyservice_serviceid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partyservice ALTER COLUMN serviceid ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.partyservice_serviceid_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 
 --
@@ -333,6 +446,20 @@ CREATE TABLE public.partyserviceschedule (
 --
 
 COMMENT ON TABLE public.partyserviceschedule IS 'Schedule entries mapping a party service to days of the week and time slots.';
+
+
+--
+-- Name: partyserviceschedule_servicescheduleid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.partyserviceschedule ALTER COLUMN servicescheduleid ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.partyserviceschedule_servicescheduleid_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 
 --
@@ -621,7 +748,7 @@ CREATE TABLE public.tenant (
     tenantid uuid DEFAULT gen_random_uuid() NOT NULL,
     tenantname character varying(255) NOT NULL,
     createddate timestamp without time zone DEFAULT now(),
-    slug text,
+    slug text NOT NULL,
     logo_url text,
     statusid integer DEFAULT 1 NOT NULL
 );
@@ -661,7 +788,7 @@ CREATE TABLE public.userapp (
     createdate timestamp with time zone,
     lastlogindate timestamp with time zone,
     status text,
-    username text,
+    username text NOT NULL,
     password text NOT NULL,
     firstname text,
     lastname text
@@ -734,7 +861,15 @@ ALTER TABLE ONLY public.activitiesassignment
 --
 
 ALTER TABLE ONLY public.activityassignment_individual
-    ADD CONSTRAINT activityassignment_individual_pkey PRIMARY KEY (activitiesassignmentid);
+    ADD CONSTRAINT activityassignment_individual_pkey PRIMARY KEY (activitiesassignmentid, partyid, assignmentdate);
+
+
+--
+-- Name: address address_addressid_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.address
+    ADD CONSTRAINT address_addressid_key UNIQUE (addressid);
 
 
 --
@@ -762,6 +897,14 @@ ALTER TABLE ONLY public.country_lookup
 
 
 --
+-- Name: individual_compliance individual_compliance_individualcomplianceid_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.individual_compliance
+    ADD CONSTRAINT individual_compliance_individualcomplianceid_key UNIQUE (individualcomplianceid);
+
+
+--
 -- Name: individual_compliance individual_compliance_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -782,7 +925,7 @@ ALTER TABLE ONLY public.party
 --
 
 ALTER TABLE ONLY public.party_religiousprofile
-    ADD CONSTRAINT party_religiousprofile_pkey PRIMARY KEY (party_religiousprofileid, partyid, denominationid, religionid);
+    ADD CONSTRAINT party_religiousprofile_pkey PRIMARY KEY (party_religiousprofileid);
 
 
 --
@@ -794,6 +937,14 @@ ALTER TABLE ONLY public.partycontacttype
 
 
 --
+-- Name: partymode_of_contact partymode_of_contact_contactid_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.partymode_of_contact
+    ADD CONSTRAINT partymode_of_contact_contactid_key UNIQUE (contactid);
+
+
+--
 -- Name: partymode_of_contact partymode_of_contact_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -802,11 +953,27 @@ ALTER TABLE ONLY public.partymode_of_contact
 
 
 --
+-- Name: partyrelationship partyrelationship_partyrelationshipid_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.partyrelationship
+    ADD CONSTRAINT partyrelationship_partyrelationshipid_key UNIQUE (partyrelationshipid);
+
+
+--
 -- Name: partyrelationship partyrelationship_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.partyrelationship
     ADD CONSTRAINT partyrelationship_pkey PRIMARY KEY (partyrelationshipid, relationshiptypeid);
+
+
+--
+-- Name: partyroleassignment partyroleassignment_partyroleassignment_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.partyroleassignment
+    ADD CONSTRAINT partyroleassignment_partyroleassignment_key UNIQUE (partyroleassignment);
 
 
 --
@@ -826,11 +993,27 @@ ALTER TABLE ONLY public.partyservice
 
 
 --
+-- Name: partyservice partyservice_serviceid_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.partyservice
+    ADD CONSTRAINT partyservice_serviceid_key UNIQUE (serviceid);
+
+
+--
 -- Name: partyserviceschedule partyserviceschedule_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.partyserviceschedule
     ADD CONSTRAINT partyserviceschedule_pkey PRIMARY KEY (servicescheduleid, serviceid, partyid);
+
+
+--
+-- Name: partyserviceschedule partyserviceschedule_servicescheduleid_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.partyserviceschedule
+    ADD CONSTRAINT partyserviceschedule_servicescheduleid_key UNIQUE (servicescheduleid);
 
 
 --
@@ -986,6 +1169,14 @@ ALTER TABLE ONLY public.userapp
 
 
 --
+-- Name: userapp userapp_username_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.userapp
+    ADD CONSTRAINT userapp_username_key UNIQUE (username);
+
+
+--
 -- Name: userpartymapping userpartymapping_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1005,6 +1196,13 @@ CREATE INDEX ix_reset_tokens_expires_at ON public.password_reset_tokens USING bt
 --
 
 CREATE INDEX ix_reset_tokens_userid ON public.password_reset_tokens USING btree (userid);
+
+
+--
+-- Name: tenant_slug_lower_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX tenant_slug_lower_key ON public.tenant USING btree (lower(slug));
 
 
 --
@@ -1045,6 +1243,14 @@ ALTER TABLE ONLY public.activityassignment_individual
 
 ALTER TABLE ONLY public.activityassignment_individual
     ADD CONSTRAINT activityassignment_individual_partyid_fkey FOREIGN KEY (partyid) REFERENCES public.party(partyid) ON UPDATE RESTRICT ON DELETE RESTRICT;
+
+
+--
+-- Name: address address_partyid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.address
+    ADD CONSTRAINT address_partyid_fkey FOREIGN KEY (partyid) REFERENCES public.party(partyid) ON UPDATE RESTRICT ON DELETE RESTRICT;
 
 
 --
@@ -1112,27 +1318,11 @@ ALTER TABLE ONLY public.party
 
 
 --
--- Name: party party_operation_status_fkey1; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.party
-    ADD CONSTRAINT party_operation_status_fkey1 FOREIGN KEY (operation_status) REFERENCES public.ref_status(statusid) ON UPDATE RESTRICT ON DELETE RESTRICT;
-
-
---
 -- Name: party party_partytypeid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.party
     ADD CONSTRAINT party_partytypeid_fkey FOREIGN KEY (partytypeid) REFERENCES public.ref_partytype(partytypeid) ON UPDATE RESTRICT ON DELETE RESTRICT;
-
-
---
--- Name: party party_partytypeid_fkey1; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.party
-    ADD CONSTRAINT party_partytypeid_fkey1 FOREIGN KEY (partytypeid) REFERENCES public.ref_partytype(partytypeid) ON UPDATE RESTRICT ON DELETE RESTRICT;
 
 
 --
@@ -1149,6 +1339,14 @@ ALTER TABLE ONLY public.party_religiousprofile
 
 ALTER TABLE ONLY public.party_religiousprofile
     ADD CONSTRAINT party_religiousprofile_partyid_fkey FOREIGN KEY (partyid) REFERENCES public.party(partyid) ON UPDATE RESTRICT ON DELETE RESTRICT;
+
+
+--
+-- Name: party_religiousprofile party_religiousprofile_religionid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.party_religiousprofile
+    ADD CONSTRAINT party_religiousprofile_religionid_fkey FOREIGN KEY (religionid) REFERENCES public.ref_religion(religionid) ON UPDATE RESTRICT ON DELETE RESTRICT;
 
 
 --
@@ -1272,14 +1470,6 @@ ALTER TABLE ONLY public.pincode_lookup
 
 
 --
--- Name: pincode_lookup pincode_lookup_citynamecode_countrycode_statecode_fkey1; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.pincode_lookup
-    ADD CONSTRAINT pincode_lookup_citynamecode_countrycode_statecode_fkey1 FOREIGN KEY (citynamecode, countrycode, statecode) REFERENCES public.city_lookup(citynamecode, countrycode, statecode) ON UPDATE RESTRICT ON DELETE RESTRICT;
-
-
---
 -- Name: religious_denomination religious_denomination_religionid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1317,6 +1507,14 @@ ALTER TABLE ONLY public.user_tenants
 
 ALTER TABLE ONLY public.user_tenants
     ADD CONSTRAINT user_tenants_userid_fkey FOREIGN KEY (userid) REFERENCES public.userapp(userid) ON DELETE CASCADE;
+
+
+--
+-- Name: userpartymapping userpartymapping_partyid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.userpartymapping
+    ADD CONSTRAINT userpartymapping_partyid_fkey FOREIGN KEY (partyid) REFERENCES public.party(partyid) ON UPDATE RESTRICT ON DELETE RESTRICT;
 
 
 --

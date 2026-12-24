@@ -96,7 +96,7 @@ erDiagram
     PARTYSERVICESCHEDULE ||--o{ ACTIVITIESASSIGNMENT : generates_slot
     PARTY ||--o{ ACTIVITIESASSIGNMENT : hosts_activity
     REF_ACTIVITYTYPE ||--o{ ACTIVITIESASSIGNMENT : defines_activity
-    ACTIVITIESASSIGNMENT ||--o| ACTIVITYASSIGNMENT_INDIVIDUAL : staffs
+    ACTIVITIESASSIGNMENT ||--o{ ACTIVITYASSIGNMENT_INDIVIDUAL : staffs
     PARTY ||--o{ ACTIVITYASSIGNMENT_INDIVIDUAL : individual_assigned
 ```
 ### 4. Compliance & Vetting
@@ -115,6 +115,7 @@ erDiagram
     STATE_LOOKUP ||--o{ CITY_LOOKUP : maps_city
     CITY_LOOKUP ||--o{ PINCODE_LOOKUP : maps_pincode
     PINCODE_LOOKUP ||--o{ ADDRESS : locates_address
+    PARTY ||--o{ ADDRESS : has_address
 ```
 
 ## Complete Table Reference (33 Tables)
@@ -127,7 +128,7 @@ erDiagram
 | Tenant & Access | `password_reset_tokens` | Hashed, expiring password-reset tokens per `userapp` account. |
 | Tenant & Access | `userpartymapping` | Links `userapp` accounts to `party` records, with a role from `ref_role`. |
 | Party & Faith | `party` | Core organizations, faith bodies, trusts, charities, and individuals. |
-| Party & Faith | `party_religiousprofile` | Faith, governance, mission, and registration identifiers (charity, CIC, trust). |
+| Party & Faith | `party_religiousprofile` | Faith, governance, mission, and registration identifiers (charity, CIC, trust). The denomination is optional. |
 | Party & Faith | `partyrelationship` | Parent-child party relationships with effective date ranges (`validfromdate`, `validtodate`). |
 | Party & Faith | `partyroleassignment` | Role assignments for parties over a date range (`startdate`, `enddate`). |
 | Party & Faith | `partymode_of_contact` | Contact values (email, phone, mobile, website, social) and primary flag. |
@@ -149,7 +150,7 @@ erDiagram
 | Compliance | `individual_compliance` | Vetting/compliance records (DBS, safeguarding, right to work) with issue and expiry dates. |
 | Compliance | `ref_compliancechecktype` | Lookup of compliance check categories. |
 | Compliance | `ref_individual_compliancecheck` | Lookup of vetting check levels (Basic, Standard, Enhanced). |
-| Locations | `address` | Physical street addresses linked to postcode/city/state/country lookup values. |
+| Locations | `address` | Physical street addresses of a `party`, linked to postcode/city/state/country lookup values. |
 | Locations | `pincode_lookup` | Lookup of postcodes/pincodes mapped to city, state, and country. |
 | Locations | `city_lookup` | Lookup of cities mapped to state and country. |
 | Locations | `state_lookup` | Lookup of states or regions mapped to country. |
@@ -190,7 +191,7 @@ The link needs the app running in the browser: `python mobile_app/mobile_app.py 
 
 - Scripts for changes to the live database are in `database/changes`. The top of each file says whether it has been applied.
 - Full SQL DDL lives in `schema.sql` (live structure as of 2026-12-24, in the layout of `pg_dump --schema-only --schema=public --no-owner --no-privileges`).
-- Note that `schema.sql` currently contains duplicate foreign key constraints on `party` (`party_operation_status_fkey` / `party_operation_status_fkey1` and `party_partytypeid_fkey` / `party_partytypeid_fkey1`) and `pincode_lookup` (`pincode_lookup_citynamecode_countrycode_statecode_fkey` and `..._fkey1`)—worth cleaning up before production rollout.
+- Ids are numbered automatically in `party`, the service, rota, role, contact, address, relationship, profile and compliance tables. Leave the id out when you insert a record.
 - 
 
 
