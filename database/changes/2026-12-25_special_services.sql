@@ -1,5 +1,6 @@
 -- Special services: a service on one date only, and a name of the church's own.
 --
+-- Applied to the live database on 2026-12-25. Do not run it again.
 -- To undo it, run 2026-12-25_special_services_undo.sql.
 --
 -- Everything runs in one transaction, so an error leaves the database unchanged.

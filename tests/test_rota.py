@@ -66,9 +66,10 @@ def rota(church, db):  # noqa: F811
 def test_a_weekly_service_with_its_coming_dates(rota):
     rota.put("Joseph Fernandes", rota.job(1))
     rota.job(2)
+    jobs = [{"id": j["id"], "name": j["name"]} for j in rota.on()["jobs"]]
     found = rota.admin("GET", "/admin/services")
     assert found["weekly"] == [{"id": rota.id, "name": "Sunday Worship", "start": "10:00",
-                                "end": "11:30", "day": f"{SOON:%A}", "first_date": str(SOON)}]
+                                "end": "11:30", "day": f"{SOON:%A}", "first_date": str(SOON), "needs": jobs}]
     assert found["special"] == []
     assert [(c["date"], c["jobs"], c["to_fill"]) for c in found["coming"]] == [
         (str(SOON + n * WEEK), 2, 1 if n == 0 else 2) for n in range(4)]
@@ -165,6 +166,9 @@ def test_stopping_a_job_keeps_earlier_rotas(rota, db):  # noqa: F811
     rota.admin("POST", f"/admin/jobs/{welcome}/stop", {"from_date": str(SOON + WEEK)})
     assert rota.names() == {"Welcome Team": ["Joseph Fernandes"], "Sound Desk Operator": []}
     assert rota.names(SOON + WEEK) == {"Sound Desk Operator": []}
+    # A job that is ending is still on the rota before that, but not in the list of needs.
+    weekly = rota.admin("GET", "/admin/services")["weekly"][0]
+    assert [j["name"] for j in weekly["needs"]] == ["Sound Desk Operator"]
     assert "not needed" in rota.put("Grace Okafor", welcome, SOON + WEEK, 409)
 
     # Adding it again lets the same job carry on.
@@ -272,6 +276,7 @@ def test_a_special_service_takes_place_only_on_its_dates(rota, church):  # noqa:
     rota.put("Joseph Fernandes", job, far)
     after = rota.admin("GET", "/admin/services")["special"]
     assert [(s["jobs"], s["to_fill"]) for s in after] == [(0, 0), (1, 0)]
+    assert [s["needs"] for s in after] == [[], [{"id": job, "name": "Welcome Team"}]]
     assert [(t["date"], t["service"]) for t in church.joseph("GET", "/my-rota")] == [
         (str(far), "Christmas Service")]
     for other in (far - WEEK, far + WEEK):

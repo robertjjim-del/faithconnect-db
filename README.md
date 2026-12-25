@@ -215,6 +215,7 @@ Admins open **Services and rota** to add services, the jobs each one needs, and 
 - A service repeats every week, or is special (`isspecial`) and takes place once, on its `startdate`. Choosing several dates adds a special service for each one, with its own times and rota.
 - `servicename` is a name of the church's own, such as Christmas Service. If it is empty, the name comes from `ref_servicetype`.
 - An end that is earlier than the start is on the next day, such as 23:00 to 00:15.
+- The Services page is in `mobile_app/services_page.py`. From 900 pixels wide it shows seven days side by side and the jobs beside the list. The same service at the same time on several days is one entry there, and **Edit jobs** changes all its days.
 - The calendar and the time picker are in `mobile_app/calendar_fields.py`. A time that is not in `ref_timeslot` is added when an admin enters it.
 - Under 18s and people waiting for approval can't be chosen. Someone with two jobs at one service gets a warning.
 - Members see the names of people doing the same job on the same date, including people who are not in the directory, but no contact details.

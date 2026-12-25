@@ -9,16 +9,13 @@ from datetime import date
 
 import flet as ft
 
-from calendar_fields import DARK_BLUE, PALE_BLUE, MonthCalendar, TimeSheet, length_in_words
+from calendar_fields import MonthCalendar, TimeSheet, length_in_words
 from directory_screens import (
     ask, confirm_button, find_people, heading, note, picture, primary_button, text_field,
 )
 from member_screens import AMBER, BLUE, INK, LINE, MUTED
+from services_page import DARK_BLUE, WIDE, ServicesPage, date_tile, group_services, when
 
-SERVICE_ICONS = {
-    "Bible Study": ft.Icons.MENU_BOOK,
-    "Youth Service": ft.Icons.PEOPLE_OUTLINE,
-}
 # What a new service starts with, until the admin chooses.
 USUAL_TIMES = {"start": "10:00", "end": "11:30"}
 
@@ -27,15 +24,6 @@ def long_date(value: str) -> str:
     """Such as "Sunday 3 January 2027"."""
     day = date.fromisoformat(value)
     return f"{day:%A} {day.day} {day:%B %Y}"
-
-
-def open_jobs(jobs: int, to_fill: int) -> str:
-    """Such as "4 jobs, 1 to fill"."""
-    if not jobs:
-        return "no jobs yet"
-    return f"{jobs} {'job' if jobs == 1 else 'jobs'}, " + (
-        f"{to_fill} to fill" if to_fill else "all filled"
-    )
 
 
 def services_summary(coming: list[dict]) -> str:
@@ -48,46 +36,9 @@ def services_summary(coming: list[dict]) -> str:
     return "Every job is filled" if any(s["jobs"] for s in coming) else "Plan who does what"
 
 
-def date_tile(value: str, special: bool = False) -> ft.Control:
-    day = date.fromisoformat(value)
-    ink = ft.Colors.WHITE if special else DARK_BLUE
-    return ft.Container(
-        content=ft.Column(
-            [
-                ft.Text(f"{day:%a}", size=12, color=ink),
-                ft.Text(str(day.day), size=17, weight=ft.FontWeight.BOLD, color=ink),
-            ],
-            spacing=0,
-            alignment=ft.MainAxisAlignment.CENTER,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        width=48, height=48, border_radius=6, bgcolor=BLUE if special else PALE_BLUE,
-    )
-
-
 def section(title: str) -> ft.Control:
     return ft.Container(
         heading(title), padding=ft.Padding.only(left=16, right=16, top=16, bottom=6)
-    )
-
-
-def list_row(start: ft.Control, title: str, subtitle: ft.Control, on_click) -> ft.Control:
-    return ft.Container(
-        content=ft.Row(
-            [
-                start,
-                ft.Column(
-                    [ft.Text(title, size=16, weight=ft.FontWeight.W_500, color=INK), subtitle],
-                    spacing=2, expand=True,
-                ),
-                ft.Icon(ft.Icons.CHEVRON_RIGHT, color=MUTED, size=20),
-            ],
-            spacing=14,
-        ),
-        padding=ft.Padding.only(left=16, right=10, top=10, bottom=10),
-        border=ft.Border.only(bottom=ft.BorderSide(1, LINE)),
-        ink=True,
-        on_click=on_click,
     )
 
 
@@ -378,11 +329,15 @@ class RotaScreens:
 
         # What `/admin/services` last answered.
         self.found: dict = {"weekly": [], "special": [], "coming": []}
-        self.services_view = list_view()
+        self.services_page = ServicesPage(
+            page, on_add=in_background(self._show_new_service), on_change=self._show_service,
+            on_edit_jobs=in_background(self._show_jobs),
+            on_rota=in_background(lambda s: self.show_rota(s["service_id"], s["date"])),
+        )
         self.rota_view = list_view()
         self.my_rota_view = list_view()
         self.form = form_view()
-        self.views = [self.services_view, self.rota_view, self.my_rota_view, self.form]
+        self.views = [self.services_page.view, self.rota_view, self.my_rota_view, self.form]
 
     def clear(self):
         """Forget everything, so the next person to sign in starts fresh."""
@@ -390,6 +345,16 @@ class RotaScreens:
         self.found = {"weekly": [], "special": [], "coming": []}
         for view in self.views:
             view.controls = []
+        self.services_page.clear()
+
+    def resized(self, _e=None):
+        """Fit the open screen to a new window size."""
+        self._fit_form()
+        self.services_page.resized()
+
+    def _fit_form(self):
+        # A form as wide as a computer screen is hard to read.
+        self.form.width = 560 if (self.page.width or 0) >= WIDE else None
 
     # --- Services ---
     def show_services(self, _e=None):
@@ -397,67 +362,26 @@ class RotaScreens:
         if found is None:
             return
         self.found = found
-        weekly = [
-            list_row(
-                ft.Icon(SERVICE_ICONS.get(s["name"], ft.Icons.CHURCH_OUTLINED), size=26, color=BLUE),
-                s["name"], note(f"{s['day']}, {s['start']} to {s['end']}"),
-                lambda _e, s=s: self._show_service(s),
-            )
-            for s in found["weekly"]
-        ]
-
-        def dated(service: dict) -> ft.Control:
-            words = f"{service['start']}, {open_jobs(service['jobs'], service['to_fill'])}"
-            if service["special"]:
-                # It can be months away, so the day on the tile is not enough.
-                words = f"{date.fromisoformat(service['date']):%B %Y}, {words}"
-            return list_row(
-                date_tile(service["date"], service["special"]), service["name"],
-                ft.Text(words, size=14, color=AMBER if service["to_fill"] else MUTED),
-                self.in_background(
-                    lambda _e: self.show_rota(service["service_id"], service["date"])
-                ),
-            )
-
-        controls: list[ft.Control] = []
-        for title, rows in (
-            ("Special services", [dated(s) for s in found["special"]]),
-            ("Every week", weekly),
-            ("Next four weeks", [dated(c) for c in found["coming"] if not c["special"]]),
-        ):
-            if rows:
-                controls += [section(title), *rows]
-        self.services_view.controls = controls or [
-            ft.Container(
-                ft.Text(
-                    "No services yet. Add a weekly service, such as Sunday Worship, or a special "
-                    "one, such as a Christmas service. Then you can plan who does what.",
-                    size=16, color=MUTED,
-                ),
-                padding=16,
-            )
-        ]
-        self.show_screen(
-            self.services_view, "Services", on_back=self.show_home, scroll=False,
-            action=add_button("Add service", self.in_background(self._show_new_service)),
-        )
+        self.services_page.show(found)
+        self.show_screen(self.services_page.view, "Services", on_back=self.show_home, scroll=False)
 
     def _show_new_service(self, _e=None):
         options = self.call_api("GET", "/admin/services/options")
         if options is not None:
             self.form.controls = NewServiceForm(self, options["service_types"]).controls
+            self._fit_form()
             self.show_screen(self.form, "Add service", on_back=self.show_services)
 
     def _show_service(self, service: dict, day: str | None = None):
         """Change or stop a service. `day` is the date of a special one."""
         name = text_field("Name members will see", service["name"], max_length=60)
         times = {"start": service["start"], "end": service["end"]}
-        when = long_date(day) if day else f"Every {service['day']}"
+        day_words = long_date(day) if day else f"Every {service['day']}"
         time_row = ft.Column(horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         path = f"/admin/services/{service['id']}"
 
         def draw():
-            time_row.controls = [time_card(when, length_in_words(times), times, open_times)]
+            time_row.controls = [time_card(day_words, length_in_words(times), times, open_times)]
 
         def set_times(chosen: dict):
             times.update(chosen)
@@ -465,7 +389,7 @@ class RotaScreens:
             self.page.update()
 
         def open_times(_e):
-            TimeSheet(self.page, when, times, set_times)
+            TimeSheet(self.page, day_words, times, set_times)
 
         def back(_e=None):
             if day:
@@ -495,7 +419,7 @@ class RotaScreens:
             note("To move it to another date, remove this service and add a new one." if day else
                  "To move it to another day, stop this service and add a new one."),
             confirm_button(
-                self.page, "Remove this service", f"Remove {service['name']} on {when}?",
+                self.page, "Remove this service", f"Remove {service['name']} on {day_words}?",
                 "Everyone on its rota is taken off.", self.in_background(stop), yes="Remove",
             ) if day else confirm_button(
                 self.page, "Stop this service", f"Stop {service['name']} on {service['day']}s?",
@@ -504,7 +428,89 @@ class RotaScreens:
                 self.in_background(stop), yes="Stop",
             ),
         ]
+        self._fit_form()
         self.show_screen(self.form, "Service", on_back=back)
+
+    def _show_jobs(self, group: dict):
+        """Add and remove the jobs of a service, on all its days or dates at once."""
+        options = self.call_api("GET", "/admin/services/options")
+        if options is None:
+            return
+        parts = group["parts"]
+        ids = [part.get("service_id") or part["id"] for part in parts]
+        several = len(parts) > 1
+        everywhere = (" on all its dates" if group["special"] else " on all its days") if several else ""
+        # A job that only some of the days have can still be added to the others.
+        kind = dropdown("Job", [
+            job for job in options["jobs"] if len(group["jobs"].get(job["name"], [])) < len(parts)
+        ])
+
+        def reload():
+            found = self.call_api("GET", "/admin/services")
+            if found is None:
+                return
+            self.found = found
+            self.services_page.show(found)
+            again = next((g for g in group_services(found) if g["key"] == group["key"]), None)
+            if again is None:
+                self.show_services()
+            else:
+                self._show_jobs(again)
+
+        def add(_e):
+            kind.error_text = None if kind.value else "Choose one"
+            if not kind.value:
+                self.page.update()
+                return
+            name = next(j["name"] for j in options["jobs"] if str(j["id"]) == kind.value)
+            for part, service_id in zip(parts, ids):
+                if name in [job["name"] for job in part["needs"]]:
+                    continue
+                body = {"activity_type_id": int(kind.value)}
+                if self.call_api("POST", f"/admin/services/{service_id}/jobs", body) is None:
+                    return
+            reload()
+
+        def remove(name: str):
+            body = {"from_date": date.today().isoformat()}
+            for job_id in group["jobs"][name]:
+                if self.call_api("POST", f"/admin/jobs/{job_id}/stop", body) is None:
+                    return
+            reload()
+
+        def row(name: str) -> ft.Control:
+            only = len(group["jobs"][name])
+            return ft.Container(
+                ft.Row([
+                    ft.Column(
+                        [ft.Text(name, size=16, color=INK),
+                         *([note(f"On {only} of {len(parts)}")] if only < len(parts) else [])],
+                        spacing=2, expand=True,
+                    ),
+                    ft.IconButton(
+                        ft.Icons.CLOSE, icon_size=18, icon_color=MUTED, tooltip=f"Remove {name}",
+                        on_click=lambda _e: ask(
+                            self.page, f"Remove {name}?",
+                            f"{group['name']} will not need it from today{everywhere}, and people "
+                            "are taken off it. Earlier rotas are kept.",
+                            self.in_background(lambda: remove(name)), yes="Remove",
+                        ),
+                    ),
+                ]),
+                border=ft.Border.only(bottom=ft.BorderSide(1, LINE)),
+            )
+
+        self.form.controls = [
+            ft.Text(group["name"], size=22, weight=ft.FontWeight.BOLD, color=INK),
+            note(f"{when(group)}." + (f" Changes here are made{everywhere}." if several else "")),
+            ft.Column([row(name) for name in group["jobs"]], spacing=4,
+                      horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+            if group["jobs"] else note("No jobs yet."),
+            ft.Row([kind]),
+            primary_button("Add job", self.in_background(add)),
+        ]
+        self._fit_form()
+        self.show_screen(self.form, "Jobs", on_back=self.show_services)
 
     # --- The rota of one date ---
     def show_rota(self, service_id: int, day: str):
@@ -663,6 +669,7 @@ class RotaScreens:
             ft.Row([kind]),
             primary_button("Add job", self.in_background(save)),
         ]
+        self._fit_form()
         self.show_screen(self.form, "Add job", on_back=self._reload)
 
     # --- A member's own rota ---

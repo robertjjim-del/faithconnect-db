@@ -11,9 +11,8 @@ import flet as ft
 
 from directory_screens import heading, note, primary_button
 from member_screens import BLUE, INK, LINE, MUTED
+from services_page import DARK_BLUE, PALE_BLUE
 
-PALE_BLUE = "#DCE8F8"
-DARK_BLUE = "#0B4A9C"
 DOT = "#E9A93A"
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
           "September", "October", "November", "December")

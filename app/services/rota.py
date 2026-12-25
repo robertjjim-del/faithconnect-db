@@ -53,7 +53,8 @@ def services(db: Session, tenant_id: str) -> dict[str, Any]:
     """The weekly services, all special ones to come, and the next four weeks.
 
     `special` and `coming` have one entry for each date, with its open jobs. A
-    special service in the next four weeks is in both.
+    special service in the next four weeks is in both. `needs` has the jobs of a
+    service that carry on.
     """
     today = date.today()
     current = [
@@ -75,6 +76,12 @@ def services(db: Session, tenant_id: str) -> dict[str, Any]:
     def in_order(dates: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return sorted(dates, key=lambda c: (c["date"], c["start"], c["name"]))
 
+    def needs(service: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            {"id": j["id"], "name": j["name"]} for j in jobs[service["id"]]
+            if j["last_date"] is None
+        ]
+
     coming = []
     for service in current:
         day = _next_date(service, today)
@@ -83,10 +90,15 @@ def services(db: Session, tenant_id: str) -> dict[str, Any]:
             day += WEEK
     return {
         "weekly": [
-            {key: s[key] for key in ("id", "name", "day", "start", "end", "first_date")}
+            {
+                **{key: s[key] for key in ("id", "name", "day", "start", "end", "first_date")},
+                "needs": needs(s),
+            }
             for s in current if not s["special"]
         ],
-        "special": in_order([on(s, s["first_date"]) for s in current if s["special"]]),
+        "special": in_order(
+            [{**on(s, s["first_date"]), "needs": needs(s)} for s in current if s["special"]]
+        ),
         "coming": in_order(coming),
     }
 
