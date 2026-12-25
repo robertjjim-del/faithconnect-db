@@ -217,7 +217,10 @@ Admins open **Services and rota** to add services, the jobs each one needs, and 
 - An end that is earlier than the start is on the next day, such as 23:00 to 00:15.
 - The Services page is in `mobile_app/services_page.py`. From 900 pixels wide it shows seven days side by side and the jobs beside the list. The same service at the same time on several days is one entry there, and **Edit jobs** changes all its days.
 - The calendar and the time picker are in `mobile_app/calendar_fields.py`. A time that is not in `ref_timeslot` is added when an admin enters it.
-- Under 18s and people waiting for approval can't be chosen. Someone with two jobs at one service gets a warning.
+- People waiting for approval can't be chosen. Someone with two jobs at one service gets a warning.
+- Under 18s, with or without a login, can be chosen only for a job an admin has opened to them (`openunder18` in `activitiesassignment`). They can't be given a role. The app does not know which jobs need a DBS check, so the admin decides.
+- A parent linked by "Child Of" sees the child's jobs in **My rota** and accepts or declines each one (`isaccepted`, `answereddate` and `answeredby` in `activityassignment_individual`). They can change it until the day. A declined job counts as not filled. If no parent has a login, the rota tells the admin to ask them.
+- The rota warns when only under 18s are serving at a service. Someone whose age was never recorded counts as an adult.
 - Members see the names of people doing the same job on the same date, including people who are not in the directory, but no contact details.
 
 ## Church Details, Roles and Safeguarding Checks
@@ -266,7 +269,7 @@ Every change merged into `main` goes live by itself, and signs everyone out. Run
 ## Schema Maintenance Notes
 
 - Scripts for changes to the live database are in `database/changes`. The top of each file says whether it has been applied.
-- Full SQL DDL lives in `schema.sql` (live structure as of 2026-12-24, in the layout of `pg_dump --schema-only --schema=public --no-owner --no-privileges`).
+- Full SQL DDL lives in `schema.sql` (live structure as of 2026-12-24, plus the changes in `database/changes` since then, in the layout of `pg_dump --schema-only --schema=public --no-owner --no-privileges`).
 - Every table records who created and last changed each record: `createddate`, `createdby`, `lastupdateddate` and `lastupdatedby`. Three older tables name one of the dates differently: `userapp.createdate`, `password_reset_tokens.created_at` and `party_directorychoice.updateddate`. The "by" columns hold a `userapp.userid`.
 - `createddate` fills itself in. The backend must set the other three in every statement that adds or changes a record (see `app/models/audit.py`). Changes made directly in Supabase do not fill in who made them. Empty means not known, or never changed.
 - Ids are numbered automatically in `party`, the service, rota, role, contact, address, relationship, profile and compliance tables. Leave the id out when you insert a record.

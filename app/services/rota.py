@@ -6,6 +6,9 @@
 - `activitiesassignment` is a job at that time, such as Welcome Team.
 - `activityassignment_individual` is one person doing that job on one date.
 
+Someone under 18 can do a job only if it is open to them (`openunder18`), and a
+parent accepts or declines each date (`isaccepted`). A declined job is not filled.
+
 A service whose end is earlier than its start ends the next day.
 Stopping a service or a job keeps the rotas from before that date.
 
@@ -22,7 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.schemas.rota import NewService, RotaPerson, ServiceChange, ServiceTime
-from app.services.directory import _party_of_user
+from app.services.directory import _own_young_children, _party_of_user
 from app.services.errors import NotFoundError, RefusedError
 from app.services.people import chosen_person, church_party_for_change
 
@@ -78,7 +81,8 @@ def services(db: Session, tenant_id: str) -> dict[str, Any]:
 
     def needs(service: dict[str, Any]) -> list[dict[str, Any]]:
         return [
-            {"id": j["id"], "name": j["name"]} for j in jobs[service["id"]]
+            {"id": j["id"], "name": j["name"], "open_to_under_18s": j["open_to_under_18s"]}
+            for j in jobs[service["id"]]
             if j["last_date"] is None
         ]
 
@@ -243,7 +247,8 @@ def rota(db: Session, tenant_id: str, service_id: int, day: date) -> dict[str, A
     people = defaultdict(list)
     for row in db.execute(
         text(
-            "SELECT i.activitiesassignmentid AS job_id, p.partyid, p.partyname "
+            "SELECT i.activitiesassignmentid AS job_id, p.partyid, p.partyname, "
+            "p.isunder18 IS TRUE AS under_18, i.isaccepted "
             "FROM public.activityassignment_individual i "
             "JOIN public.activitiesassignment a USING (activitiesassignmentid) "
             "JOIN public.party p ON p.partyid = i.partyid "
@@ -252,9 +257,19 @@ def rota(db: Session, tenant_id: str, service_id: int, day: date) -> dict[str, A
         ),
         {"id": service_id, "day": day},
     ):
-        people[row.job_id].append({"party_id": row.partyid, "name": row.partyname})
+        people[row.job_id].append({
+            "party_id": row.partyid, "name": row.partyname, "is_under_18": row.under_18,
+            "answer": _answer(row.under_18, row.isaccepted),
+        })
+    with_parent = _with_parent_login(
+        db, tenant_id, [p["party_id"] for some in people.values() for p in some if p["is_under_18"]]
+    )
+    for person in (p for some in people.values() for p in some):
+        # Without this nobody can answer in the app, so the admin has to ask.
+        person["parent_has_login"] = person["party_id"] in with_parent
     jobs = [
-        {"id": j["id"], "name": j["name"], "people": people[j["id"]]}
+        {"id": j["id"], "name": j["name"], "open_to_under_18s": j["open_to_under_18s"],
+         "people": people[j["id"]]}
         for j in _jobs(db, [service_id])[service_id]
         # A job nobody did on a past date may not have existed then.
         if people[j["id"]] or (_is_needed(j, day) and not is_past)
@@ -264,10 +279,13 @@ def rota(db: Session, tenant_id: str, service_id: int, day: date) -> dict[str, A
         for person in job["people"]:
             # The jobs above this one that the same person does, for a warning.
             person["also"] = list(earlier[person["party_id"]])
-            earlier[person["party_id"]].append(job["name"])
+            if person["answer"] != "declined":
+                earlier[person["party_id"]].append(job["name"])
+    serving = [p for job in jobs for p in job["people"] if p["answer"] != "declined"]
     return {
         **{key: service[key] for key in ("id", "name", "start", "end", "special")},
         "date": day, "is_past": is_past, "jobs": jobs,
+        "needs_adult": bool(serving) and all(p["is_under_18"] for p in serving),
         "previous": day - WEEK if _takes_place(service, day - WEEK) else None,
         "next": day + WEEK if _takes_place(service, day + WEEK) else None,
     }
@@ -311,6 +329,38 @@ def add_job(
     return {"message": "Saved"}
 
 
+def change_job(
+    db: Session, tenant_id: str, by: str, job_id: int, open_to_under_18s: bool
+) -> dict[str, str]:
+    """Open a job to under 18s, or keep it for adults."""
+    _job(db, tenant_id, job_id)
+    if not open_to_under_18s:
+        child = db.execute(
+            text(
+                "SELECT p.partyname AS name, i.assignmentdate AS day "
+                "FROM public.activityassignment_individual i "
+                "JOIN public.party p ON p.partyid = i.partyid "
+                "WHERE i.activitiesassignmentid = :id AND i.assignmentdate >= :today "
+                "AND p.isunder18 ORDER BY i.assignmentdate, p.partyid LIMIT 1"
+            ),
+            {"id": job_id, "today": date.today()},
+        ).first()
+        if child:
+            raise RefusedError(
+                f"{child.name} is under 18 and has this job on {child.day.day} {child.day:%B}. "
+                "Please take them off first."
+            )
+    db.execute(
+        text(
+            "UPDATE public.activitiesassignment SET openunder18 = :open, lastupdateddate = now(), "
+            "lastupdatedby = CAST(:by AS uuid) WHERE activitiesassignmentid = :id"
+        ),
+        {"open": open_to_under_18s, "by": by, "id": job_id},
+    )
+    db.commit()
+    return {"message": "Saved"}
+
+
 def stop_job(db: Session, tenant_id: str, by: str, job_id: int, from_date: date) -> dict[str, str]:
     """Stop needing a job from this date on, and take people off it after that."""
     if from_date < date.today():
@@ -330,6 +380,7 @@ def add_person(
         raise RefusedError("A rota from the past can't be changed.")
     if not (_takes_place(service, choice.date) and _is_needed(job, choice.date)):
         raise RefusedError("This job is not needed on that date.")
+    party_id = chosen_person(db, tenant_id, choice, by, under_18s=job["open_to_under_18s"])
     db.execute(
         text(
             "INSERT INTO public.activityassignment_individual "
@@ -337,8 +388,7 @@ def add_person(
             "VALUES (:job_id, :party_id, :day, CAST(:by AS uuid)) ON CONFLICT DO NOTHING"
         ),
         {
-            "job_id": job_id, "party_id": chosen_person(db, tenant_id, choice, by),
-            "day": choice.date, "by": by,
+            "job_id": job_id, "party_id": party_id, "day": choice.date, "by": by,
         },
     )
     db.commit()
@@ -363,23 +413,28 @@ def remove_person(
 
 
 # ==============================================================================
-# A member's own rota
+# A member's own rota, and their children's
 # ==============================================================================
 def my_rota(db: Session, tenant_id: str, user_id: str) -> list[dict[str, Any]]:
-    """When the member serves from today on, and the names of those doing the same job."""
+    """When the member and their children under 18 serve from today on.
+
+    Each entry has the names of the others doing the same job. For a child, `child`
+    is their first name. `answer` is what a parent said, and is empty for an adult.
+    """
     me = _party_of_user(db, tenant_id, user_id)
     if me is None:
         return []
+    children = {c["partyid"]: c["name"] for c in _own_young_children(db, tenant_id, me)}
     rows = db.execute(
         text(
             """
             SELECT i.activitiesassignmentid AS job_id, i.assignmentdate AS day, i.partyid,
-                   p.partyname AS name, p.isunder18,
+                   p.partyname AS name, p.isunder18, i.isaccepted, mine.partyid AS whose,
                    t.activitytype_name AS job, a.servicescheduleid AS service_id
             FROM public.activityassignment_individual i
             JOIN public.activityassignment_individual mine
               ON mine.activitiesassignmentid = i.activitiesassignmentid
-             AND mine.assignmentdate = i.assignmentdate AND mine.partyid = :me
+             AND mine.assignmentdate = i.assignmentdate AND mine.partyid = ANY(:ids)
             JOIN public.activitiesassignment a
               ON a.activitiesassignmentid = i.activitiesassignmentid
             JOIN public.ref_activitytype t ON t.activitytypeid = a.activitytypeid
@@ -388,25 +443,83 @@ def my_rota(db: Session, tenant_id: str, user_id: str) -> list[dict[str, Any]]:
             ORDER BY lower(p.partyname), p.partyid
             """
         ),
-        {"me": me, "today": date.today()},
+        {"ids": [me, *children], "today": date.today()},
     ).all()
     known = {s["id"]: s for s in _services(db, tenant_id)}
     turns: dict[tuple, dict[str, Any]] = {}
     for row in rows:
         service = known[row.service_id]
-        turn = turns.setdefault((row.job_id, row.day), {
-            "date": row.day, "job": row.job, "service_id": row.service_id,
+        turn = turns.setdefault((row.job_id, row.day, row.whose), {
+            "date": row.day, "job": row.job, "job_id": row.job_id, "service_id": row.service_id,
             "service": service["name"], "start": service["start"], "with": [],
+            "party_id": row.whose, "child": children.get(row.whose), "answer": None,
         })
-        if row.partyid != me:
+        if row.partyid == row.whose:
+            turn["answer"] = _answer(row.isunder18, row.isaccepted)
+        elif row.isaccepted is not False:
             # As in the directory, someone under 18 is shown by first name only.
             turn["with"].append(row.name.split()[0] if row.isunder18 else row.name)
-    return sorted(turns.values(), key=lambda t: (t["date"], t["start"], t["service"], t["job"]))
+    return sorted(
+        turns.values(),
+        key=lambda t: (t["date"], t["start"], t["service"], t["job"], t["child"] or ""),
+    )
+
+
+def answer(
+    db: Session, tenant_id: str, user_id: str, job_id: int, party_id: int, day: date,
+    is_accepted: bool,
+) -> list[dict[str, Any]]:
+    """Save what a parent says to a job for their child. They can change it until the day."""
+    me = _party_of_user(db, tenant_id, user_id)
+    if me is None or party_id not in [c["partyid"] for c in _own_young_children(db, tenant_id, me)]:
+        raise NotFoundError("Only a parent can answer for a child.")
+    if day < date.today():
+        raise RefusedError("A rota from the past can't be changed.")
+    saved = db.execute(
+        text(
+            "UPDATE public.activityassignment_individual SET isaccepted = :is_accepted, "
+            "answereddate = now(), answeredby = CAST(:by AS uuid), "
+            "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) "
+            "WHERE activitiesassignmentid = :job_id AND partyid = :party_id "
+            "AND assignmentdate = :day"
+        ),
+        {"is_accepted": is_accepted, "by": user_id, "job_id": job_id, "party_id": party_id,
+         "day": day},
+    )
+    if saved.rowcount == 0:
+        raise NotFoundError("Your child is no longer on this rota.")
+    db.commit()
+    return my_rota(db, tenant_id, user_id)
 
 
 # ==============================================================================
 # Helpers. None of these commit.
 # ==============================================================================
+def _answer(is_under_18: bool | None, is_accepted: bool | None) -> str | None:
+    """What a parent said. Empty for an adult, who is not asked."""
+    if not is_under_18 and is_accepted is not False:
+        return None
+    return {None: "waiting", True: "accepted", False: "declined"}[is_accepted]
+
+
+def _with_parent_login(db: Session, tenant_id: str, party_ids: list[int]) -> set[int]:
+    """Those of these children who have a parent with an active login in this church."""
+    return set(db.execute(
+        text(
+            "SELECT r.child_party FROM public.partyrelationship r "
+            "JOIN public.ref_relationshiptype t USING (relationshiptypeid) "
+            "JOIN public.party p ON p.partyid = r.parent_party "
+            "JOIN public.userpartymapping m ON m.partyid = p.partyid "
+            "JOIN public.userapp u ON u.userid = m.userid "
+            "JOIN public.user_tenants ut ON ut.userid = u.userid AND ut.tenantid = p.tenantid "
+            "WHERE t.relationshiptypename = 'Child Of' AND r.child_party = ANY(:ids) "
+            "AND (r.validtodate IS NULL OR r.validtodate >= CURRENT_DATE) "
+            "AND p.tenantid = CAST(:tenant_id AS uuid) AND lower(trim(u.status)) = 'active'"
+        ),
+        {"ids": party_ids, "tenant_id": tenant_id},
+    ).scalars())
+
+
 def _services(db: Session, tenant_id: str) -> list[dict[str, Any]]:
     """All services, Monday first, including the ones that have stopped or taken place."""
     rows = db.execute(text(SERVICES_SQL), {"tenant_id": tenant_id}).mappings()
@@ -444,7 +557,8 @@ def _jobs(db: Session, service_ids: list[int]) -> dict[int, list[dict[str, Any]]
     for row in db.execute(
         text(
             "SELECT a.activitiesassignmentid AS id, a.servicescheduleid AS service_id, "
-            "a.enddate AS last_date, t.activitytype_name AS name "
+            "a.enddate AS last_date, a.openunder18 AS open_to_under_18s, "
+            "t.activitytype_name AS name "
             "FROM public.activitiesassignment a "
             "JOIN public.ref_activitytype t ON t.activitytypeid = a.activitytypeid "
             "WHERE a.servicescheduleid = ANY(:ids) ORDER BY a.activitiesassignmentid"
@@ -460,7 +574,8 @@ def _job(db: Session, tenant_id: str, job_id: int) -> dict[str, Any]:
     row = db.execute(
         text(
             "SELECT a.activitiesassignmentid AS id, a.servicescheduleid AS service_id, "
-            "a.enddate AS last_date FROM public.activitiesassignment a "
+            "a.enddate AS last_date, a.openunder18 AS open_to_under_18s "
+            "FROM public.activitiesassignment a "
             "JOIN public.party p ON p.partyid = a.partyid "
             "WHERE a.activitiesassignmentid = :id AND p.tenantid = CAST(:tenant_id AS uuid) "
             "FOR UPDATE OF a"
@@ -477,13 +592,14 @@ def _is_needed(job: dict[str, Any], day: date) -> bool:
 
 
 def _filled(db: Session, service_ids: list[int], first: date, last: date) -> set[tuple[int, date]]:
-    """The jobs and dates that have at least one person."""
+    """The jobs and dates that have at least one person who has not declined."""
     rows = db.execute(
         text(
             "SELECT DISTINCT i.activitiesassignmentid, i.assignmentdate "
             "FROM public.activityassignment_individual i "
             "JOIN public.activitiesassignment a USING (activitiesassignmentid) "
-            "WHERE a.servicescheduleid = ANY(:ids) AND i.assignmentdate BETWEEN :first AND :last"
+            "WHERE a.servicescheduleid = ANY(:ids) AND i.assignmentdate BETWEEN :first AND :last "
+            "AND i.isaccepted IS NOT FALSE"
         ),
         {"ids": service_ids, "first": first, "last": last},
     )

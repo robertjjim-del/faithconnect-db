@@ -60,6 +60,7 @@ def group_services(found: dict) -> list[dict]:
     The same service at the same time on several days is one entry, and so are all
     dates of a special service. `parts` has the backend's service for each day or
     date, and `jobs` the names of the jobs, each with the parts that need it.
+    `adults_only` has the names of the jobs that are not open to under 18s everywhere.
     """
     groups: dict[tuple, dict] = {}
     for special, services in ((False, found["weekly"]), (True, found["special"])):
@@ -67,11 +68,13 @@ def group_services(found: dict) -> list[dict]:
             key = (service["name"], *([] if special else [service["start"], service["end"]]))
             group = groups.setdefault((special, *key), {
                 "key": (special, *key), "name": service["name"], "special": special,
-                "parts": [], "jobs": {},
+                "parts": [], "jobs": {}, "adults_only": set(),
             })
             group["parts"].append(service)
             for job in service["needs"]:
                 group["jobs"].setdefault(job["name"], []).append(job["id"])
+                if not job["open_to_under_18s"]:
+                    group["adults_only"].add(job["name"])
     return list(groups.values())
 
 

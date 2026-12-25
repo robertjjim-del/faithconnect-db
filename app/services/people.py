@@ -48,22 +48,26 @@ def church_party_for_change(db: Session, tenant_id: str, by: str) -> int:
     ).scalar_one()
 
 
-def people_to_choose(db: Session, tenant_id: str) -> list[dict[str, Any]]:
+def people_to_choose(
+    db: Session, tenant_id: str, under_18s: bool = False
+) -> list[dict[str, Any]]:
     """Everyone who can be given a job or a role, A to Z.
 
-    Left out: under 18s, people waiting for approval, and logins that are not
-    active. A login without a person record has `user_id` instead of `party_id`.
+    Left out: people waiting for approval, logins that are not active, and under
+    18s unless `under_18s` is true, which is only for a job that is open to them.
+    A login without a person record has `user_id` instead of `party_id`.
     """
     people = db.execute(
         text(
             """
-            SELECT p.partyid AS party_id, NULL AS user_id, p.partyname AS name
+            SELECT p.partyid AS party_id, NULL AS user_id, p.partyname AS name,
+                   p.isunder18 IS TRUE AS is_under_18
             FROM public.party p
             JOIN public.ref_partytype k ON k.partytypeid = p.partytypeid
             JOIN public.ref_status s ON s.statusid = p.operation_status
             WHERE p.tenantid = CAST(:tenant_id AS uuid)
               AND k.partytypename = 'Individual' AND s.status_desc = 'Active'
-              AND p.isunder18 IS NOT TRUE
+              AND (:under_18s OR p.isunder18 IS NOT TRUE)
               AND NOT EXISTS (
                   SELECT 1
                   FROM public.userpartymapping m
@@ -75,7 +79,7 @@ def people_to_choose(db: Session, tenant_id: str) -> list[dict[str, Any]]:
               )
             """
         ),
-        {"tenant_id": tenant_id},
+        {"tenant_id": tenant_id, "under_18s": under_18s},
     ).mappings()
     logins = db.execute(
         text(
@@ -93,15 +97,18 @@ def people_to_choose(db: Session, tenant_id: str) -> list[dict[str, Any]]:
         {"tenant_id": tenant_id},
     ).mappings()
     found = [dict(p) for p in people] + [
-        {"party_id": None, "user_id": u["userid"], "name": _user_name(u)} for u in logins
+        {"party_id": None, "user_id": u["userid"], "name": _user_name(u), "is_under_18": False}
+        for u in logins
     ]
     return sorted(found, key=lambda p: (p["name"] or "").lower())
 
 
-def chosen_person(db: Session, tenant_id: str, choice: PersonChoice, by: str) -> int:
+def chosen_person(
+    db: Session, tenant_id: str, choice: PersonChoice, by: str, under_18s: bool = False
+) -> int:
     """The `partyid` of the person an admin chose, created for a login that has none."""
     user_id = str(choice.user_id) if choice.user_id else None
-    for person in people_to_choose(db, tenant_id):
+    for person in people_to_choose(db, tenant_id, under_18s):
         if choice.party_id is not None and person["party_id"] == choice.party_id:
             return choice.party_id
         if user_id is not None and person["user_id"] == user_id:
