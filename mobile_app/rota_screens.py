@@ -141,7 +141,8 @@ class PersonPicker:
             content_padding=ft.Padding.symmetric(horizontal=12, vertical=10),
             on_change=lambda _e: self._search_changed(),
         )
-        self.hint = note("")
+        # What to know about under 18s in this list, with a button to allow them.
+        self.hint = ft.Container()
         self.rows = ft.ListView(expand=True)
         self.view = ft.Column(
             [
@@ -156,19 +157,48 @@ class PersonPicker:
             spacing=0, expand=True, visible=False,
         )
 
-    def show(self, title: str, on_choose, on_back, under_18s: bool = False,
-             hint: str = "People under 18 are not in this list."):
-        """Open the list. `on_choose` gets the person that was tapped."""
-        people = self.call_api("GET", f"/admin/people{'?under_18s=true' if under_18s else ''}")
-        if people is None:
+    def show(self, title: str, on_choose, on_back, under_18s: bool = False, on_allow=None):
+        """Open the list. `on_choose` gets the person that was tapped.
+
+        If `under_18s` is false they are left out. `on_allow` is then called by a
+        button that lets under 18s do the job. A role has no such button.
+        """
+        everyone = self.call_api("GET", "/admin/people?under_18s=true")
+        if everyone is None:
             return
-        self.people, self.on_choose = people, on_choose
-        self.search.value, self.hint.value = "", hint
+        self.people = [p for p in everyone if under_18s or not p["is_under_18"]]
+        self.on_choose = on_choose
+        self.search.value = ""
+        self.hint.content = self._hint(under_18s, len(everyone) - len(self.people), on_allow)
         self._draw()
         self.show_screen(self.view, title, on_back=on_back, scroll=False)
 
+    def _hint(self, under_18s: bool, hidden: int, on_allow) -> ft.Control:
+        if under_18s:
+            return note("A parent will be asked to accept for anyone under 18.")
+        if on_allow is None:
+            return note("People under 18 are not in this list.")
+        if not hidden:
+            return note("This job is for adults only.")
+        people = "1 person under 18 is" if hidden == 1 else f"{hidden} people under 18 are"
+        return ft.Container(
+            ft.Column(
+                [
+                    ft.Text(f"{people} hidden, because this job is for adults only.", size=15,
+                            color=INK),
+                    ft.FilledButton(
+                        "Allow under 18s for this job", icon=ft.Icons.CHILD_CARE, height=44,
+                        bgcolor=BLUE, color=ft.Colors.WHITE,
+                        on_click=self.in_background(lambda _e: on_allow()),
+                    ),
+                ],
+                spacing=10,
+            ),
+            padding=14, bgcolor="#EEF3FB", border=ft.Border.all(1, BLUE), border_radius=8,
+        )
+
     def clear(self):
-        self.people, self.rows.controls = [], []
+        self.people, self.rows.controls, self.hint.content = [], [], None
 
     def _search_changed(self):
         self._draw()
@@ -701,12 +731,14 @@ class RotaScreens:
             if self.call_api("POST", f"/admin/jobs/{job['id']}/people", body) is not None:
                 self._reload()
 
+        def allow():
+            body = {"open_to_under_18s": True}
+            if self.call_api("PUT", f"/admin/jobs/{job['id']}", body) is not None:
+                self._choose_person({**job, "open_to_under_18s": True})
+
         self.picker.show(
             job["name"], chosen, on_back=self._reload, under_18s=job["open_to_under_18s"],
-            hint="A parent will be asked to accept for anyone under 18."
-            if job["open_to_under_18s"] else
-            "This job is for adults only. To choose someone under 18, go back, tap the three dots "
-            "next to the job and choose Open to under 18s.",
+            on_allow=allow,
         )
 
     def _open_to_under_18s(self, job: dict):

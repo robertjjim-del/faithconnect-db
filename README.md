@@ -218,7 +218,7 @@ Admins open **Services and rota** to add services, the jobs each one needs, and 
 - The Services page is in `mobile_app/services_page.py`. From 900 pixels wide it shows seven days side by side and the jobs beside the list. The same service at the same time on several days is one entry there, and **Edit jobs** changes all its days.
 - The calendar and the time picker are in `mobile_app/calendar_fields.py`. A time that is not in `ref_timeslot` is added when an admin enters it.
 - People waiting for approval can't be chosen. Someone with two jobs at one service gets a warning.
-- Under 18s, with or without a login, can be chosen only for a job an admin has opened to them (`openunder18` in `activitiesassignment`). They can't be given a role. The app does not know which jobs need a DBS check, so the admin decides.
+- Under 18s, with or without a login, can be chosen only for a job an admin has opened to them (`openunder18` in `activitiesassignment`), on **Choose person**, in the job's menu or in **Edit jobs**. They can't be given a role. The app does not know which jobs need a DBS check, so the admin decides.
 - A parent linked by "Child Of" sees the child's jobs in **My rota** and accepts or declines each one (`isaccepted`, `answereddate` and `answeredby` in `activityassignment_individual`). They can change it until the day. A declined job counts as not filled. If no parent has a login, the rota tells the admin to ask them.
 - The rota warns when only under 18s are serving at a service. Someone whose age was never recorded counts as an adult.
 - Members see the names of people doing the same job on the same date, including people who are not in the directory, but no contact details.
