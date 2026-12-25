@@ -1,6 +1,6 @@
 -- Children on the rota: which jobs they can do, and a parent's answer.
 --
--- Not applied to the live database yet.
+-- Applied to the live database on 2026-12-25. Do not run it again.
 -- To undo it, run 2026-12-25_children_on_rota_undo.sql.
 --
 -- Everything runs in one transaction, so an error leaves the database unchanged.
