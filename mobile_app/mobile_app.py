@@ -729,6 +729,7 @@ def main(page: ft.Page):
         ],
         spacing=14,
     )
+    page.on_resize = rota.resized
     page.add(content)
     if reset_token_from_route(page.route) is None:
         show_login()

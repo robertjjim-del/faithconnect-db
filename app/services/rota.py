@@ -1,10 +1,12 @@
-"""Weekly services, the jobs at each one, and who does them on which date.
+"""The services of a church, the jobs at each one, and who does them on which date.
 
 - `partyservice` is a kind of service the church has, such as Sunday Worship.
-- `partyserviceschedule` is one weekly time of it. The app calls this a service.
-- `activitiesassignment` is a job at that weekly time, such as Welcome Team.
+- `partyserviceschedule` is one time of it, which the app calls a service. It takes
+  place every week, or on one date only if it is special, such as a Christmas service.
+- `activitiesassignment` is a job at that time, such as Welcome Team.
 - `activityassignment_individual` is one person doing that job on one date.
 
+A service whose end is earlier than its start ends the next day.
 Stopping a service or a job keeps the rotas from before that date.
 
 Every function takes the church from the caller, which must pass the church from
@@ -19,7 +21,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.schemas.rota import NewService, RotaPerson, ServiceTime
+from app.schemas.rota import NewService, RotaPerson, ServiceChange, ServiceTime
 from app.services.directory import _party_of_user
 from app.services.errors import NotFoundError, RefusedError
 from app.services.people import chosen_person, church_party_for_change
@@ -30,7 +32,8 @@ COMING = timedelta(days=28)
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 SERVICES_SQL = """
-    SELECT c.servicescheduleid AS id, c.serviceid, c.partyid, k.service_name AS name,
+    SELECT c.servicescheduleid AS id, c.serviceid, c.partyid,
+           COALESCE(c.servicename, k.service_name) AS name, c.isspecial AS special,
            d.dayofweek AS day, h.starttime AS start, h.endtime AS end,
            COALESCE(c.startdate, c.createddate::date) AS first_date, c.enddate AS last_date
     FROM public.partyserviceschedule c
@@ -47,29 +50,56 @@ SERVICES_SQL = """
 # Services
 # ==============================================================================
 def services(db: Session, tenant_id: str) -> dict[str, Any]:
-    """The weekly services, and each date in the next four weeks with its open jobs."""
+    """The weekly services, all special ones to come, and the next four weeks.
+
+    `special` and `coming` have one entry for each date, with its open jobs. A
+    special service in the next four weeks is in both. `needs` has the jobs of a
+    service that carry on.
+    """
     today = date.today()
-    weekly = [
+    current = [
         s for s in _services(db, tenant_id) if s["last_date"] is None or s["last_date"] >= today
     ]
-    jobs = _jobs(db, [s["id"] for s in weekly])
-    filled = _filled(db, [s["id"] for s in weekly], today, today + COMING)
+    ids = [s["id"] for s in current]
+    jobs = _jobs(db, ids)
+    until = max([today + COMING, *(s["first_date"] for s in current if s["special"])])
+    filled = _filled(db, ids, today, until)
+
+    def on(service: dict[str, Any], day: date) -> dict[str, Any]:
+        needed = [j for j in jobs[service["id"]] if _is_needed(j, day)]
+        return {
+            "service_id": service["id"], "name": service["name"], "date": day,
+            "start": service["start"], "end": service["end"], "special": service["special"],
+            "jobs": len(needed), "to_fill": sum((j["id"], day) not in filled for j in needed),
+        }
+
+    def in_order(dates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return sorted(dates, key=lambda c: (c["date"], c["start"], c["name"]))
+
+    def needs(service: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            {"id": j["id"], "name": j["name"]} for j in jobs[service["id"]]
+            if j["last_date"] is None
+        ]
+
     coming = []
-    for service in weekly:
+    for service in current:
         day = _next_date(service, today)
         while day <= today + COMING and _takes_place(service, day):
-            needed = [j for j in jobs[service["id"]] if _is_needed(j, day)]
-            coming.append({
-                "service_id": service["id"], "name": service["name"], "date": day,
-                "start": service["start"], "jobs": len(needed),
-                "to_fill": sum((j["id"], day) not in filled for j in needed),
-            })
+            coming.append(on(service, day))
             day += WEEK
     return {
         "weekly": [
-            {key: s[key] for key in ("id", "name", "day", "start", "end")} for s in weekly
+            {
+                **{key: s[key] for key in ("id", "name", "day", "start", "end", "first_date")},
+                "needs": needs(s),
+            }
+            for s in current if not s["special"]
         ],
-        "coming": sorted(coming, key=lambda c: (c["date"], c["start"], c["name"])),
+        "special": in_order(
+            [{**on(s, s["first_date"]), "needs": needs(s)} for s in current if s["special"]]
+        ),
+        "coming": in_order(coming),
     }
 
 
@@ -87,25 +117,26 @@ def options(db: Session) -> dict[str, Any]:
 
     return {
         "service_types": choices("ref_servicetype", "servicetypeid", "service_name", "service_name"),
-        "days": choices("ref_dayofweek", "dayofweeklookupid", "dayofweek", "dayofweeklookupid"),
         "jobs": choices("ref_activitytype", "activitytypeid", "activitytype_name", "activitytype_name"),
     }
 
 
 def add_service(db: Session, tenant_id: str, by: str, new: NewService) -> dict[str, Any]:
-    known = db.execute(
-        text(
-            "SELECT k.service_name AS name, d.dayofweek AS day "
-            "FROM public.ref_servicetype k, public.ref_dayofweek d "
-            "WHERE k.servicetypeid = :type_id AND d.dayofweeklookupid = :day_id"
-        ),
-        {"type_id": new.service_type_id, "day_id": new.day_id},
-    ).first()
-    if known is None:
-        raise RefusedError("Please choose the service and the day from the lists.")
+    """Add a weekly service, or a special one on each of the chosen dates."""
+    kind = db.execute(
+        text("SELECT service_name FROM public.ref_servicetype WHERE servicetypeid = :type_id"),
+        {"type_id": new.service_type_id},
+    ).scalar()
+    if kind is None:
+        raise RefusedError("Please choose the service from the list.")
+    if any(d.date < date.today() for d in new.dates):
+        raise RefusedError("Please choose dates from today on.")
     # This also locks the church, so that two quick taps add one service.
     church = church_party_for_change(db, tenant_id, by)
-    _refuse_same_time(db, tenant_id, known.name, known.day, new)
+    for chosen in new.dates:
+        _refuse_same_time(
+            db, tenant_id, new.name or kind, chosen.date, chosen.start, special=not new.every_week
+        )
     params = {"church": church, "type_id": new.service_type_id, "by": by}
     service_id = db.execute(
         text(
@@ -120,43 +151,54 @@ def add_service(db: Session, tenant_id: str, by: str, new: NewService) -> dict[s
         ),
         params,
     ).scalar_one()
-    db.execute(
-        text(
-            "INSERT INTO public.partyserviceschedule "
-            "(serviceid, partyid, dayofweeklookupid, timeslotid, startdate, createdby) "
-            "VALUES (:service_id, :church, :day_id, :slot_id, :today, CAST(:by AS uuid))"
-        ),
-        {
-            **params, "service_id": service_id, "day_id": new.day_id,
-            "slot_id": _time_slot(db, new, by), "today": date.today(),
-        },
-    )
+    for chosen in new.dates:
+        db.execute(
+            text(
+                "INSERT INTO public.partyserviceschedule (serviceid, partyid, dayofweeklookupid, "
+                "timeslotid, startdate, enddate, servicename, isspecial, createdby) "
+                "SELECT :service_id, :church, d.dayofweeklookupid, :slot_id, :first, :last, :name, "
+                ":special, CAST(:by AS uuid) FROM public.ref_dayofweek d WHERE d.dayofweek = :day"
+            ),
+            {
+                **params, "service_id": service_id, "slot_id": _time_slot(db, chosen, by),
+                "first": chosen.date, "last": None if new.every_week else chosen.date,
+                "name": new.name, "special": not new.every_week, "day": DAYS[chosen.date.weekday()],
+            },
+        )
     db.commit()
     return services(db, tenant_id)
 
 
-def change_time(
-    db: Session, tenant_id: str, by: str, service_id: int, time: ServiceTime
+def change_service(
+    db: Session, tenant_id: str, by: str, service_id: int, change: ServiceChange
 ) -> dict[str, Any]:
+    """Change the times, and the name if one is given."""
     _lock_church(db, tenant_id)
     service = _service(db, tenant_id, service_id)
-    _refuse_same_time(db, tenant_id, service["name"], service["day"], time, service_id)
+    _refuse_past_special(service)
+    name = change.name or service["name"]
+    _refuse_same_time(
+        db, tenant_id, name, _next_date(service, date.today()), change.start,
+        special=service["special"], except_id=service_id,
+    )
     db.execute(
         text(
             "UPDATE public.partyserviceschedule SET timeslotid = :slot_id, "
+            "servicename = COALESCE(:name, servicename), "
             "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) "
             "WHERE servicescheduleid = :id"
         ),
-        {"slot_id": _time_slot(db, time, by), "by": by, "id": service_id},
+        {"slot_id": _time_slot(db, change, by), "name": change.name, "by": by, "id": service_id},
     )
     db.commit()
     return services(db, tenant_id)
 
 
 def stop_service(db: Session, tenant_id: str, by: str, service_id: int) -> dict[str, Any]:
-    """Stop a weekly service from today. One that never had a rota is deleted."""
+    """Stop a service from today. One that never had a rota is deleted."""
     _lock_church(db, tenant_id)
     service = _service(db, tenant_id, service_id)
+    _refuse_past_special(service)
     today = date.today()
     params = {"id": service_id}
     jobs = db.execute(
@@ -224,7 +266,7 @@ def rota(db: Session, tenant_id: str, service_id: int, day: date) -> dict[str, A
             person["also"] = list(earlier[person["party_id"]])
             earlier[person["party_id"]].append(job["name"])
     return {
-        **{key: service[key] for key in ("id", "name", "start", "end")},
+        **{key: service[key] for key in ("id", "name", "start", "end", "special")},
         "date": day, "is_past": is_past, "jobs": jobs,
         "previous": day - WEEK if _takes_place(service, day - WEEK) else None,
         "next": day + WEEK if _takes_place(service, day + WEEK) else None,
@@ -234,10 +276,11 @@ def rota(db: Session, tenant_id: str, service_id: int, day: date) -> dict[str, A
 def add_job(
     db: Session, tenant_id: str, by: str, service_id: int, activity_type_id: int
 ) -> dict[str, str]:
-    """Add a job that is needed at this service every week."""
+    """Add a job that is needed each time this service takes place."""
     _lock_church(db, tenant_id)
     service = _service(db, tenant_id, service_id)
-    if service["last_date"] is not None:
+    _refuse_past_special(service)
+    if service["last_date"] is not None and not service["special"]:
         raise RefusedError("This service has stopped, so jobs can't be added to it.")
     params = {"id": service_id, "type_id": activity_type_id}
     name = db.execute(
@@ -365,7 +408,7 @@ def my_rota(db: Session, tenant_id: str, user_id: str) -> list[dict[str, Any]]:
 # Helpers. None of these commit.
 # ==============================================================================
 def _services(db: Session, tenant_id: str) -> list[dict[str, Any]]:
-    """All weekly services, Monday first, including the ones that have stopped."""
+    """All services, Monday first, including the ones that have stopped or taken place."""
     rows = db.execute(text(SERVICES_SQL), {"tenant_id": tenant_id}).mappings()
     return sorted(
         map(dict, rows), key=lambda s: (DAYS.index(s["day"]), s["start"], s["name"], s["id"])
@@ -487,15 +530,25 @@ def _lock_church(db: Session, tenant_id: str) -> None:
     )
 
 
+def _refuse_past_special(service: dict[str, Any]) -> None:
+    if service["special"] and service["last_date"] < date.today():
+        raise RefusedError("This service has taken place, so it can't be changed.")
+
+
 def _refuse_same_time(
-    db: Session, tenant_id: str, name: str, day: str, time: ServiceTime, except_id: int | None = None
+    db: Session, tenant_id: str, name: str, day: date, start: str, special: bool,
+    except_id: int | None = None,
 ) -> None:
+    """Refuse a second service with the same name and start on this date or weekday."""
     for other in _services(db, tenant_id):
-        if (
-            other["id"] != except_id and other["last_date"] is None
-            and (other["name"], other["day"], other["start"]) == (name, day, time.start)
-        ):
-            raise RefusedError(f"{name} on {day} at {time.start} is already in the list.")
+        if other["id"] == except_id or (other["name"], other["start"]) != (name, start):
+            continue
+        if special and _takes_place(other, day):
+            raise RefusedError(
+                f"{name} on {day.day} {day:%B} at {start} is already in the list."
+            )
+        if not special and other["last_date"] is None and other["day"] == DAYS[day.weekday()]:
+            raise RefusedError(f"{name} on {other['day']} at {start} is already in the list.")
 
 
 def _time_slot(db: Session, time: ServiceTime, by: str) -> int:

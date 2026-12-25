@@ -5,35 +5,25 @@
 function it is given. The backend decides who may see and change what.
 """
 
-import re
 from datetime import date
 
 import flet as ft
 
+from calendar_fields import MonthCalendar, TimeSheet, length_in_words
 from directory_screens import (
     ask, confirm_button, find_people, heading, note, picture, primary_button, text_field,
 )
 from member_screens import AMBER, BLUE, INK, LINE, MUTED
+from services_page import DARK_BLUE, WIDE, ServicesPage, date_tile, group_services, when
 
-SERVICE_ICONS = {
-    "Bible Study": ft.Icons.MENU_BOOK,
-    "Youth Service": ft.Icons.PEOPLE_OUTLINE,
-}
+# What a new service starts with, until the admin chooses.
+USUAL_TIMES = {"start": "10:00", "end": "11:30"}
 
 
 def long_date(value: str) -> str:
     """Such as "Sunday 3 January 2027"."""
     day = date.fromisoformat(value)
     return f"{day:%A} {day.day} {day:%B %Y}"
-
-
-def open_jobs(jobs: int, to_fill: int) -> str:
-    """Such as "4 jobs, 1 to fill"."""
-    if not jobs:
-        return "no jobs yet"
-    return f"{jobs} {'job' if jobs == 1 else 'jobs'}, " + (
-        f"{to_fill} to fill" if to_fill else "all filled"
-    )
 
 
 def services_summary(coming: list[dict]) -> str:
@@ -46,51 +36,9 @@ def services_summary(coming: list[dict]) -> str:
     return "Every job is filled" if any(s["jobs"] for s in coming) else "Plan who does what"
 
 
-def read_time(value: str) -> str | None:
-    """Read a time such as 9:30 or 19.00. Returns None if it is not one."""
-    found = re.fullmatch(r"([01]?\d|2[0-3])[:.]([0-5]\d)", value.strip())
-    return f"{int(found[1]):02}:{found[2]}" if found else None
-
-
-def date_tile(value: str) -> ft.Control:
-    day = date.fromisoformat(value)
-    return ft.Container(
-        content=ft.Column(
-            [
-                ft.Text(f"{day:%a}", size=12, color="#0B4A9C"),
-                ft.Text(str(day.day), size=17, weight=ft.FontWeight.BOLD, color="#0B4A9C"),
-            ],
-            spacing=0,
-            alignment=ft.MainAxisAlignment.CENTER,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        width=48, height=48, border_radius=6, bgcolor="#DCE8F8",
-    )
-
-
 def section(title: str) -> ft.Control:
     return ft.Container(
         heading(title), padding=ft.Padding.only(left=16, right=16, top=16, bottom=6)
-    )
-
-
-def list_row(start: ft.Control, title: str, subtitle: ft.Control, on_click) -> ft.Control:
-    return ft.Container(
-        content=ft.Row(
-            [
-                start,
-                ft.Column(
-                    [ft.Text(title, size=16, weight=ft.FontWeight.W_500, color=INK), subtitle],
-                    spacing=2, expand=True,
-                ),
-                ft.Icon(ft.Icons.CHEVRON_RIGHT, color=MUTED, size=20),
-            ],
-            spacing=14,
-        ),
-        padding=ft.Padding.only(left=16, right=10, top=10, bottom=10),
-        border=ft.Border.only(bottom=ft.BorderSide(1, LINE)),
-        ink=True,
-        on_click=on_click,
     )
 
 
@@ -129,6 +77,32 @@ def list_view() -> ft.ListView:
 def form_view() -> ft.Column:
     return ft.Column(
         spacing=18, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, visible=False
+    )
+
+
+def time_card(title: str, subtitle: str, times: dict, on_click) -> ft.Control:
+    """A date with its times on a button that opens the time picker."""
+    words = f"{times['start']} to {times['end']}"
+    return ft.Container(
+        ft.Row(
+            [
+                ft.Column(
+                    [ft.Text(title, size=15, weight=ft.FontWeight.W_600, color=INK), note(subtitle)],
+                    spacing=2, expand=True,
+                ),
+                ft.OutlinedButton(
+                    words, height=44, tooltip=f"Change the times of {title}", on_click=on_click,
+                    style=ft.ButtonStyle(
+                        color=DARK_BLUE, side=ft.BorderSide(1, BLUE),
+                        shape=ft.RoundedRectangleBorder(radius=8),
+                        padding=ft.Padding.symmetric(horizontal=10),
+                    ),
+                ),
+            ],
+            spacing=8,
+        ),
+        padding=ft.Padding.only(left=14, right=10, top=10, bottom=10),
+        bgcolor=ft.Colors.WHITE, border=ft.Border.all(1, LINE), border_radius=12,
     )
 
 
@@ -194,6 +168,151 @@ def person_ids(person: dict) -> dict:
     return {key: person[key] for key in ("party_id", "user_id")}
 
 
+class NewServiceForm:
+    """The form for a new service: special dates, or one that repeats every week."""
+
+    def __init__(self, screens: "RotaScreens", kinds: list[dict]):
+        self.screens = screens
+        self.page = screens.page
+        self.weekly = False
+        # The chosen special dates with their times.
+        self.dates: dict[date, dict] = {}
+        # The first date of a weekly service, and its times.
+        self.first: date | None = None
+        self.first_times = dict(USUAL_TIMES)
+
+        self.kind = dropdown("Kind of service", kinds)
+        self.name = text_field("Name members will see", hint_text="Such as Christmas Service",
+                               helper="Leave empty to use the kind of service", max_length=60)
+        self.modes = ft.Row(spacing=4)
+        self.calendar = MonthCalendar(self._pick, self._look, lambda day: bool(self._others(day)))
+        self.times = ft.Column(
+            spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH
+        )
+        self.save_button = primary_button("Add service", screens.in_background(self._save))
+        self.controls = [
+            ft.Row([self.kind]), self.name,
+            ft.Container(self.modes, padding=4, border_radius=12, bgcolor="#E3E8F1"),
+            self.calendar, self.times, self.save_button,
+        ]
+        self._draw()
+
+    def _others(self, day: date) -> list[dict]:
+        """The services that already take place on this date."""
+        found = self.screens.found
+        return [
+            s for s in found["weekly"]
+            if s["day"] == f"{day:%A}" and s["first_date"] <= day.isoformat()
+        ] + [s for s in found["special"] if s["date"] == day.isoformat()]
+
+    def _look(self, day: date) -> str | None:
+        if not self.weekly:
+            return "chosen" if day in self.dates else None
+        if self.first is None or day < self.first or day.weekday() != self.first.weekday():
+            return None
+        return "chosen" if day == self.first else "follows"
+
+    def _pick(self, day: date):
+        if self.weekly:
+            self.first = day
+        elif day in self.dates:
+            del self.dates[day]
+        else:
+            # A new date starts with the times of the latest one, which are often the same.
+            self.dates[day] = dict(self.dates[max(self.dates)] if self.dates else USUAL_TIMES)
+        self._redraw()
+
+    def _set_mode(self, weekly: bool):
+        self.weekly = weekly
+        self._redraw()
+
+    def _redraw(self):
+        self._draw()
+        self.page.update()
+
+    def _draw(self):
+        self.modes.controls = [
+            ft.Semantics(
+                button=True, selected=on, label=label, exclude_semantics=True, expand=True,
+                on_tap=lambda _e, w=weekly: self._set_mode(w),
+                content=ft.Container(
+                    ft.Text(label, size=15, weight=ft.FontWeight.W_600,
+                            color=DARK_BLUE if on else MUTED),
+                    height=42, border_radius=9, alignment=ft.Alignment.CENTER, ink=True,
+                    bgcolor=ft.Colors.WHITE if on else None,
+                    on_click=lambda _e, w=weekly: self._set_mode(w),
+                ),
+            )
+            for label, weekly in (("Special dates", False), ("Every week", True))
+            for on in [weekly == self.weekly]
+        ]
+        self.calendar.chosen_word = "First date" if self.weekly else "Chosen"
+        self.calendar.draw()
+        if self.weekly:
+            cards = [self._weekly_card()] if self.first else []
+        else:
+            cards = [self._date_card(day) for day in sorted(self.dates)]
+        self.times.controls = [
+            ft.Text("Day and time" if self.weekly else "Dates and times", size=16,
+                    weight=ft.FontWeight.BOLD, color=INK),
+            *(cards or [note("Tap the first date on the calendar." if self.weekly
+                             else "Tap one or more dates on the calendar.")]),
+        ]
+        self.save_button.disabled = not cards
+        self.save_button.bgcolor = BLUE if cards else "#6B7488"
+        self.save_button.content = (
+            f"Add service on {len(cards)} dates" if len(cards) > 1 else "Add service"
+        )
+
+    def _also(self, day: date, times: dict) -> str:
+        others = ", ".join(f"{s['name']} {s['start']}" for s in self._others(day))
+        return f"Also that day: {others}" if others else length_in_words(times)
+
+    def _weekly_card(self) -> ft.Control:
+        title = f"Every {self.first:%A}"
+
+        def done(times: dict):
+            self.first_times = times
+            self._redraw()
+
+        return time_card(
+            title, f"From {self.first.day} {self.first:%B %Y}", self.first_times,
+            lambda _e: TimeSheet(self.page, title, self.first_times, done),
+        )
+
+    def _date_card(self, day: date) -> ft.Control:
+        year = "" if day.year == date.today().year else f" {day.year}"
+        title = f"{day:%A} {day.day} {day:%B}{year}"
+
+        def done(times: dict):
+            self.dates[day] = times
+            self._redraw()
+
+        def use_for_all(times: dict):
+            self.dates = {d: dict(times) for d in self.dates}
+            self._redraw()
+
+        return time_card(
+            title, self._also(day, self.dates[day]), self.dates[day],
+            lambda _e: TimeSheet(self.page, title, self.dates[day], done,
+                                 use_for_all if len(self.dates) > 1 else None),
+        )
+
+    def _save(self, _e):
+        self.kind.error_text = None if self.kind.value else "Choose one"
+        if not self.kind.value:
+            self.page.update()
+            return
+        chosen = {self.first: self.first_times} if self.weekly else self.dates
+        body = {
+            "service_type_id": int(self.kind.value), "name": self.name.value or None,
+            "every_week": self.weekly,
+            "dates": [{"date": day.isoformat(), **times} for day, times in sorted(chosen.items())],
+        }
+        if self.screens.call_api("POST", "/admin/services", body) is not None:
+            self.screens.show_services()
+
+
 class RotaScreens:
     def __init__(self, page: ft.Page, call_api, in_background, show_screen, show_home,
                  picker: PersonPicker):
@@ -206,137 +325,192 @@ class RotaScreens:
         # The rota that is open: the service and the date.
         self.service_id: int | None = None
         self.day: str | None = None
+        self.special = False
 
-        self.services_view = list_view()
+        # What `/admin/services` last answered.
+        self.found: dict = {"weekly": [], "special": [], "coming": []}
+        self.services_page = ServicesPage(
+            page, on_add=in_background(self._show_new_service), on_change=self._show_service,
+            on_edit_jobs=in_background(self._show_jobs),
+            on_rota=in_background(lambda s: self.show_rota(s["service_id"], s["date"])),
+        )
         self.rota_view = list_view()
         self.my_rota_view = list_view()
         self.form = form_view()
-        self.views = [self.services_view, self.rota_view, self.my_rota_view, self.form]
+        self.views = [self.services_page.view, self.rota_view, self.my_rota_view, self.form]
 
     def clear(self):
         """Forget everything, so the next person to sign in starts fresh."""
         self.service_id = self.day = None
+        self.found = {"weekly": [], "special": [], "coming": []}
         for view in self.views:
             view.controls = []
+        self.services_page.clear()
+
+    def resized(self, _e=None):
+        """Fit the open screen to a new window size."""
+        self._fit_form()
+        self.services_page.resized()
+
+    def _fit_form(self):
+        # A form as wide as a computer screen is hard to read.
+        self.form.width = 560 if (self.page.width or 0) >= WIDE else None
 
     # --- Services ---
     def show_services(self, _e=None):
         found = self.call_api("GET", "/admin/services")
         if found is None:
             return
-        weekly = [
-            list_row(
-                ft.Icon(SERVICE_ICONS.get(s["name"], ft.Icons.CHURCH_OUTLINED), size=26, color=BLUE),
-                s["name"], note(f"{s['day']}, {s['start']} to {s['end']}"),
-                lambda _e, s=s: self._show_service(s),
-            )
-            for s in found["weekly"]
-        ]
-        coming = [
-            list_row(
-                date_tile(c["date"]), c["name"],
-                ft.Text(
-                    f"{c['start']}, {open_jobs(c['jobs'], c['to_fill'])}", size=14,
-                    color=AMBER if c["to_fill"] else MUTED,
-                ),
-                self.in_background(lambda _e, c=c: self.show_rota(c["service_id"], c["date"])),
-            )
-            for c in found["coming"]
-        ]
-        self.services_view.controls = [
-            section("Every week"), *weekly, section("Next four weeks"), *coming,
-        ] if weekly else [
-            ft.Container(
-                ft.Text(
-                    "No services yet. Add your first weekly service, such as Sunday Worship. "
-                    "Then you can plan who does what.",
-                    size=16, color=MUTED,
-                ),
-                padding=16,
-            )
-        ]
-        self.show_screen(
-            self.services_view, "Services", on_back=self.show_home, scroll=False,
-            action=add_button("Add service", self.in_background(self._show_new_service)),
-        )
+        self.found = found
+        self.services_page.show(found)
+        self.show_screen(self.services_page.view, "Services", on_back=self.show_home, scroll=False)
 
     def _show_new_service(self, _e=None):
         options = self.call_api("GET", "/admin/services/options")
-        if options is None:
-            return
-        kind = dropdown("Service", options["service_types"])
-        day = dropdown("Day", options["days"])
-        read_times, times = self._time_fields()
+        if options is not None:
+            self.form.controls = NewServiceForm(self, options["service_types"]).controls
+            self._fit_form()
+            self.show_screen(self.form, "Add service", on_back=self.show_services)
 
-        def save(_e):
-            for field in (kind, day):
-                field.error_text = None if field.value else "Choose one"
-            found = read_times()
-            if found is None or not (kind.value and day.value):
-                self.page.update()
-                return
-            body = {"service_type_id": int(kind.value), "day_id": int(day.value), **found}
-            if self.call_api("POST", "/admin/services", body) is not None:
-                self.show_services()
-
-        self.form.controls = [
-            ft.Text("This service takes place every week.", size=16, color=MUTED),
-            ft.Row([kind]), ft.Row([day]), times,
-            primary_button("Add service", self.in_background(save)),
-        ]
-        self.show_screen(self.form, "Add service", on_back=self.show_services)
-
-    def _show_service(self, service: dict):
-        read_times, times = self._time_fields(service["start"], service["end"])
+    def _show_service(self, service: dict, day: str | None = None):
+        """Change or stop a service. `day` is the date of a special one."""
+        name = text_field("Name members will see", service["name"], max_length=60)
+        times = {"start": service["start"], "end": service["end"]}
+        day_words = long_date(day) if day else f"Every {service['day']}"
+        time_row = ft.Column(horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         path = f"/admin/services/{service['id']}"
 
-        def save(_e):
-            found = read_times()
-            if found is None:
-                self.page.update()
-            elif self.call_api("PUT", path, found) is not None:
+        def draw():
+            time_row.controls = [time_card(day_words, length_in_words(times), times, open_times)]
+
+        def set_times(chosen: dict):
+            times.update(chosen)
+            draw()
+            self.page.update()
+
+        def open_times(_e):
+            TimeSheet(self.page, day_words, times, set_times)
+
+        def back(_e=None):
+            if day:
+                self.show_rota(service["id"], day)
+            else:
                 self.show_services()
+
+        def save(_e):
+            new_name = (name.value or "").strip()
+            name.error = None if new_name else "Please enter a name"
+            if not new_name:
+                self.page.update()
+                return
+            # A name that was not touched stays the name of the service's type.
+            body = {**times, **({"name": new_name} if new_name != service["name"] else {})}
+            if self.call_api("PUT", path, body) is not None:
+                back()
 
         def stop():
             if self.call_api("POST", f"{path}/stop") is not None:
                 self.show_services()
 
+        draw()
         self.form.controls = [
-            ft.Text(service["name"], size=22, weight=ft.FontWeight.BOLD, color=INK),
-            ft.Text(f"Every {service['day']}", size=16, color=MUTED),
-            times,
-            primary_button("Save times", self.in_background(save)),
-            note("To move it to another day, stop this service and add a new one."),
+            name, time_row,
+            primary_button("Save changes", self.in_background(save)),
+            note("To move it to another date, remove this service and add a new one." if day else
+                 "To move it to another day, stop this service and add a new one."),
             confirm_button(
+                self.page, "Remove this service", f"Remove {service['name']} on {day_words}?",
+                "Everyone on its rota is taken off.", self.in_background(stop), yes="Remove",
+            ) if day else confirm_button(
                 self.page, "Stop this service", f"Stop {service['name']} on {service['day']}s?",
                 "It stops from today, and everyone on a coming rota is taken off. "
                 "Past rotas are kept.",
                 self.in_background(stop), yes="Stop",
             ),
         ]
-        self.show_screen(self.form, "Service", on_back=self.show_services)
+        self._fit_form()
+        self.show_screen(self.form, "Service", on_back=back)
 
-    @staticmethod
-    def _time_fields(start: str = "", end: str = ""):
-        """The two time fields, and a function that reads them or marks what is wrong."""
-        fields = [
-            text_field(label, value, hint_text=hint, expand=True,
-                       keyboard_type=ft.KeyboardType.DATETIME)
-            for label, value, hint in (("Starts", start, "10:30"), ("Ends", end, "12:00"))
+    def _show_jobs(self, group: dict):
+        """Add and remove the jobs of a service, on all its days or dates at once."""
+        options = self.call_api("GET", "/admin/services/options")
+        if options is None:
+            return
+        parts = group["parts"]
+        ids = [part.get("service_id") or part["id"] for part in parts]
+        several = len(parts) > 1
+        everywhere = (" on all its dates" if group["special"] else " on all its days") if several else ""
+        # A job that only some of the days have can still be added to the others.
+        kind = dropdown("Job", [
+            job for job in options["jobs"] if len(group["jobs"].get(job["name"], [])) < len(parts)
+        ])
+
+        def reload():
+            found = self.call_api("GET", "/admin/services")
+            if found is None:
+                return
+            self.found = found
+            self.services_page.show(found)
+            again = next((g for g in group_services(found) if g["key"] == group["key"]), None)
+            if again is None:
+                self.show_services()
+            else:
+                self._show_jobs(again)
+
+        def add(_e):
+            kind.error_text = None if kind.value else "Choose one"
+            if not kind.value:
+                self.page.update()
+                return
+            name = next(j["name"] for j in options["jobs"] if str(j["id"]) == kind.value)
+            for part, service_id in zip(parts, ids):
+                if name in [job["name"] for job in part["needs"]]:
+                    continue
+                body = {"activity_type_id": int(kind.value)}
+                if self.call_api("POST", f"/admin/services/{service_id}/jobs", body) is None:
+                    return
+            reload()
+
+        def remove(name: str):
+            body = {"from_date": date.today().isoformat()}
+            for job_id in group["jobs"][name]:
+                if self.call_api("POST", f"/admin/jobs/{job_id}/stop", body) is None:
+                    return
+            reload()
+
+        def row(name: str) -> ft.Control:
+            only = len(group["jobs"][name])
+            return ft.Container(
+                ft.Row([
+                    ft.Column(
+                        [ft.Text(name, size=16, color=INK),
+                         *([note(f"On {only} of {len(parts)}")] if only < len(parts) else [])],
+                        spacing=2, expand=True,
+                    ),
+                    ft.IconButton(
+                        ft.Icons.CLOSE, icon_size=18, icon_color=MUTED, tooltip=f"Remove {name}",
+                        on_click=lambda _e: ask(
+                            self.page, f"Remove {name}?",
+                            f"{group['name']} will not need it from today{everywhere}, and people "
+                            "are taken off it. Earlier rotas are kept.",
+                            self.in_background(lambda: remove(name)), yes="Remove",
+                        ),
+                    ),
+                ]),
+                border=ft.Border.only(bottom=ft.BorderSide(1, LINE)),
+            )
+
+        self.form.controls = [
+            ft.Text(group["name"], size=22, weight=ft.FontWeight.BOLD, color=INK),
+            note(f"{when(group)}." + (f" Changes here are made{everywhere}." if several else "")),
+            ft.Column([row(name) for name in group["jobs"]], spacing=4,
+                      horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+            if group["jobs"] else note("No jobs yet."),
+            ft.Row([kind]),
+            primary_button("Add job", self.in_background(add)),
         ]
-
-        def read() -> dict | None:
-            times = [read_time(field.value or "") for field in fields]
-            for field, value in zip(fields, times):
-                field.error = None if value else "Such as 10:30"
-            if None in times:
-                return None
-            if times[1] <= times[0]:
-                fields[1].error = "Must be later"
-                return None
-            return {"start": times[0], "end": times[1]}
-
-        return read, ft.Row(fields, spacing=10, vertical_alignment=ft.CrossAxisAlignment.START)
+        self._fit_form()
+        self.show_screen(self.form, "Jobs", on_back=self.show_services)
 
     # --- The rota of one date ---
     def show_rota(self, service_id: int, day: str):
@@ -351,17 +525,20 @@ class RotaScreens:
                 on_click=self.in_background(lambda _e: self.show_rota(service_id, to)),
             )
 
+        special = rota["special"]
         self.rota_view.controls = [
             ft.Container(
                 ft.Row([
-                    arrow(ft.Icons.CHEVRON_LEFT, "Week before", rota["previous"]),
+                    *([] if special else [
+                        arrow(ft.Icons.CHEVRON_LEFT, "Week before", rota["previous"])]),
                     ft.Text(
                         f"{long_date(day)}, {rota['start']}", size=16, color=INK, expand=True,
                         weight=ft.FontWeight.W_500, text_align=ft.TextAlign.CENTER,
                     ),
-                    arrow(ft.Icons.CHEVRON_RIGHT, "Week after", rota["next"]),
+                    *([] if special else [
+                        arrow(ft.Icons.CHEVRON_RIGHT, "Week after", rota["next"])]),
                 ]),
-                padding=ft.Padding.symmetric(horizontal=4, vertical=6),
+                padding=ft.Padding.symmetric(horizontal=4, vertical=14 if special else 6),
                 border=ft.Border.only(bottom=ft.BorderSide(1, LINE)),
             ),
             *(self._job(job, rota["is_past"]) for job in rota["jobs"]),
@@ -373,11 +550,19 @@ class RotaScreens:
         elif not rota["jobs"]:
             self.rota_view.controls.append(ft.Container(
                 ft.Text(
-                    "No jobs yet. Add the jobs this service needs every week, such as Speaker "
-                    "or Welcome Team.", size=16, color=MUTED,
+                    f"No jobs yet. Add the jobs this service needs{'' if special else ' every week'}, "
+                    "such as Speaker or Welcome Team.", size=16, color=MUTED,
                 ),
                 padding=16,
             ))
+        if special and not rota["is_past"]:
+            self.rota_view.controls.append(ft.Container(
+                ft.TextButton("Change name or time, or remove", icon=ft.Icons.EDIT_OUTLINED,
+                              on_click=self.in_background(
+                                  lambda _e: self._show_service(rota, day))),
+                padding=ft.Padding.symmetric(horizontal=4, vertical=8),
+            ))
+        self.special = special
         self.show_screen(
             self.rota_view, f"{rota['name']} rota", on_back=self.show_services, scroll=False,
             action=None if rota["is_past"]
@@ -480,10 +665,11 @@ class RotaScreens:
                 self._reload()
 
         self.form.controls = [
-            ft.Text("The job is added to this service every week.", size=16, color=MUTED),
+            ft.Text(f"The job is added to this service{'' if self.special else ' every week'}.", size=16, color=MUTED),
             ft.Row([kind]),
             primary_button("Add job", self.in_background(save)),
         ]
+        self._fit_form()
         self.show_screen(self.form, "Add job", on_back=self._reload)
 
     # --- A member's own rota ---

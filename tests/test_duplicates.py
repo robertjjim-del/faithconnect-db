@@ -282,9 +282,10 @@ def test_roles_checks_and_rota_move(twice, db):  # noqa: F811
         INSERT INTO ref_activitytype VALUES (1, 'Speaker');
     """))
     db.commit()
-    service = c.admin("POST", "/admin/services", {
-        "service_type_id": 1, "day_id": 7, "start": "10:00", "end": "11:30"})["weekly"][0]["id"]
     sunday = date.today() + timedelta(days=(6 - date.today().weekday()) % 7 + 7)
+    service = c.admin("POST", "/admin/services", {
+        "service_type_id": 1, "every_week": True,
+        "dates": [{"date": str(sunday), "start": "10:00", "end": "11:30"}]})["weekly"][0]["id"]
     c.admin("POST", f"/admin/services/{service}/jobs", {"activity_type_id": 1})
     job = c.admin("GET", f"/admin/services/{service}/rota/{sunday}")["jobs"][0]["id"]
     for party_id, week in ((keep, 0), (mine, 0), (mine, 1)):

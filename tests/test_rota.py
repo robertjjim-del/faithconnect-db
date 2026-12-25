@@ -1,4 +1,4 @@
-"""Weekly services and rotas, tested on the tables in schema.sql."""
+"""Services and rotas, tested on the tables in schema.sql."""
 
 from datetime import date, timedelta
 
@@ -21,8 +21,16 @@ SOON = TODAY + timedelta(days=2)
 
 
 def service(day=SOON, **changes):
-    return {"service_type_id": 1, "day_id": day.isoweekday(), "start": "10:00", "end": "11:30",
+    """A weekly service from this date. `changes` can be its times or anything else."""
+    times = {key: changes.pop(key, usual) for key, usual in (("start", "10:00"), ("end", "11:30"))}
+    return {"service_type_id": 1, "every_week": True, "dates": [{"date": str(day), **times}],
             **changes}
+
+
+def special(*dates, **changes):
+    """A Christmas service on each of these (date, start, end)."""
+    return {"service_type_id": 1, "name": "Christmas Service",
+            "dates": [{"date": str(d), "start": s, "end": e} for d, s, e in dates], **changes}
 
 
 @pytest.fixture
@@ -58,9 +66,11 @@ def rota(church, db):  # noqa: F811
 def test_a_weekly_service_with_its_coming_dates(rota):
     rota.put("Joseph Fernandes", rota.job(1))
     rota.job(2)
+    jobs = [{"id": j["id"], "name": j["name"]} for j in rota.on()["jobs"]]
     found = rota.admin("GET", "/admin/services")
     assert found["weekly"] == [{"id": rota.id, "name": "Sunday Worship", "start": "10:00",
-                                "end": "11:30", "day": f"{SOON:%A}"}]
+                                "end": "11:30", "day": f"{SOON:%A}", "first_date": str(SOON), "needs": jobs}]
+    assert found["special"] == []
     assert [(c["date"], c["jobs"], c["to_fill"]) for c in found["coming"]] == [
         (str(SOON + n * WEEK), 2, 1 if n == 0 else 2) for n in range(4)]
     page = rota.on()
@@ -156,6 +166,9 @@ def test_stopping_a_job_keeps_earlier_rotas(rota, db):  # noqa: F811
     rota.admin("POST", f"/admin/jobs/{welcome}/stop", {"from_date": str(SOON + WEEK)})
     assert rota.names() == {"Welcome Team": ["Joseph Fernandes"], "Sound Desk Operator": []}
     assert rota.names(SOON + WEEK) == {"Sound Desk Operator": []}
+    # A job that is ending is still on the rota before that, but not in the list of needs.
+    weekly = rota.admin("GET", "/admin/services")["weekly"][0]
+    assert [j["name"] for j in weekly["needs"]] == ["Sound Desk Operator"]
     assert "not needed" in rota.put("Grace Okafor", welcome, SOON + WEEK, 409)
 
     # Adding it again lets the same job carry on.
@@ -188,7 +201,7 @@ def test_stopping_a_service(rota, church, db):  # noqa: F811
     job = rota.job(2)
     rota.put("Joseph Fernandes", job)
     had_a_rota_last_week(db, rota, job)
-    assert rota.admin("POST", f"/admin/services/{rota.id}/stop") == {"weekly": [], "coming": []}
+    assert rota.admin("POST", f"/admin/services/{rota.id}/stop") == {"weekly": [], "special": [], "coming": []}
     assert church.joseph("GET", "/my-rota") == []
     assert rota.names(SOON - WEEK) == {"Welcome Team": ["Joseph Fernandes"]}
     rota.admin("GET", f"/admin/services/{rota.id}/rota/{SOON}", expect=404)
@@ -214,7 +227,7 @@ def test_rotas_belong_to_one_church(rota, church, db):  # noqa: F811
     other = Person.__new__(Person)
     other.client = church.joseph.client
     other.sign_in("admin2@x.org")
-    assert other("GET", "/admin/services") == {"weekly": [], "coming": []}
+    assert other("GET", "/admin/services") == {"weekly": [], "special": [], "coming": []}
     assert "Joseph Fernandes" not in [p["name"] for p in other("GET", "/admin/people")]
     path = f"/admin/services/{rota.id}"
     other("GET", f"{path}/rota/{SOON}", expect=404)
@@ -242,3 +255,87 @@ def test_changes_record_the_admin(rota, db):  # noqa: F811
         text("SELECT partyname FROM party WHERE partytypeid = 1 AND tenantid = :t"),
         {"t": TENANT_ID}).scalars().all()
     assert church_names == ["Grace"]
+
+
+def test_a_special_service_takes_place_only_on_its_dates(rota, church):  # noqa: F811
+    far = TODAY + timedelta(days=300)
+    found = rota.admin("POST", "/admin/services", special(
+        (far, "10:00", "11:30"), (SOON, "23:00", "00:15")))
+    assert [(s["name"], s["date"], s["start"], s["end"], s["jobs"]) for s in found["special"]] == [
+        ("Christmas Service", str(SOON), "23:00", "00:15", 0),
+        ("Christmas Service", str(far), "10:00", "11:30", 0)]
+    assert len(found["weekly"]) == 1
+    assert [c["date"] for c in found["coming"] if c["special"]] == [str(SOON)]
+
+    # Each date has its own jobs and people, also when it is far away.
+    rota.id = found["special"][1]["service_id"]
+    page = rota.on(far)
+    assert (page["special"], page["previous"], page["next"]) == (True, None, None)
+    job = rota.job(2, far)
+    assert rota.admin("GET", "/admin/services")["special"][1]["to_fill"] == 1
+    rota.put("Joseph Fernandes", job, far)
+    after = rota.admin("GET", "/admin/services")["special"]
+    assert [(s["jobs"], s["to_fill"]) for s in after] == [(0, 0), (1, 0)]
+    assert [s["needs"] for s in after] == [[], [{"id": job, "name": "Welcome Team"}]]
+    assert [(t["date"], t["service"]) for t in church.joseph("GET", "/my-rota")] == [
+        (str(far), "Christmas Service")]
+    for other in (far - WEEK, far + WEEK):
+        rota.admin("GET", f"/admin/services/{rota.id}/rota/{other}", expect=404)
+
+    # Removing one date leaves the other and the weekly service.
+    left = rota.admin("POST", f"/admin/services/{rota.id}/stop")
+    assert [s["date"] for s in left["special"]] == [str(SOON)] and len(left["weekly"]) == 1
+    assert church.joseph("GET", "/my-rota") == []
+
+
+def test_the_name_and_time_of_a_service_can_be_changed(rota):
+    new = rota.admin("POST", "/admin/services", special((SOON, "18:00", "19:00")))["special"][0]
+    path = f"/admin/services/{new['service_id']}"
+    changed = rota.admin("PUT", path, {"start": "22:30", "end": "00:30", "name": " Watchnight "})
+    assert [(s["name"], s["start"], s["end"]) for s in changed["special"]] == [
+        ("Watchnight", "22:30", "00:30")]
+    changed = rota.admin("PUT", path, {"start": "22:00", "end": "00:30"})
+    assert changed["special"][0]["name"] == "Watchnight"
+
+
+def test_a_weekly_service_can_start_later(rota):
+    first = SOON + 2 * WEEK
+    found = rota.admin("POST", "/admin/services", service(first, start="19:30", end="20:30", name=" "))
+    assert [c["date"] for c in found["coming"] if c["start"] == "19:30"] == [
+        str(first), str(first + WEEK)]
+    new = next(s for s in found["weekly"] if s["start"] == "19:30")
+    assert (new["name"], new["first_date"]) == ("Sunday Worship", str(first))
+    rota.admin("POST", f"/admin/services/{new['id']}/jobs", {"activity_type_id": 1})
+    assert len(rota.admin("POST", f"/admin/services/{new['id']}/stop")["weekly"]) == 1
+
+
+def test_special_services_that_are_refused(rota, db):  # noqa: F811
+    evening = (SOON, "18:00", "19:00")
+    rota.admin("POST", "/admin/services", special(evening))
+    assert "already in the list" in rota.admin("POST", "/admin/services", special(
+        (SOON + WEEK, "18:00", "19:00"), evening), 409)
+    assert "already in the list" in rota.admin(
+        "POST", "/admin/services", special((SOON, "10:00", "11:00"), name=None), 409)
+    assert "today on" in rota.admin(
+        "POST", "/admin/services", special((TODAY - WEEK, "18:00", "19:00")), 409)
+    # Nothing is saved when one of the dates is refused.
+    assert len(rota.admin("GET", "/admin/services")["special"]) == 1
+    for wrong in (
+        special(), special(evening, evening), special(evening, (SOON + WEEK, "18:00", "19:00"),
+                                                      every_week=True),
+        special((SOON, "18:00", "18:00")), special((SOON, "19:00", "18:00")),
+        special(evening, name="x" * 61),
+    ):
+        response = rota.admin.client.post(
+            "/admin/services", json=wrong, headers=rota.admin.headers)
+        assert response.status_code == 422
+
+    db.execute(text("UPDATE partyserviceschedule SET startdate = :d, enddate = :d WHERE isspecial"),
+               {"d": SOON - WEEK})
+    past = db.execute(
+        text("SELECT servicescheduleid FROM partyserviceschedule WHERE isspecial")).scalar()
+    db.commit()
+    assert rota.admin("GET", "/admin/services")["special"] == []
+    for method, end, body in (("PUT", "", {"start": "18:00", "end": "20:00"}), ("POST", "/stop", None),
+                              ("POST", "/jobs", {"activity_type_id": 1})):
+        assert "taken place" in rota.admin(method, f"/admin/services/{past}{end}", body, 409)
