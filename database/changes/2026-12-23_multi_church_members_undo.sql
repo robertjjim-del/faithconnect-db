@@ -1,4 +1,5 @@
--- Undoes 2026-12-23_multi_church_members.sql.
+-- DO NOT RUN. It undoes 2026-12-23_multi_church_members.sql, which was never
+-- applied to the live database.
 --
 -- WARNING: this deletes all memberships, and the link from each address and
 -- role to its church. It stops without changing anything if a rota slot has more

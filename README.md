@@ -4,10 +4,10 @@ PostgreSQL database schema, lookup entities, and table documentation for **Faith
 
 ## Schema Overview
 
-The `public` schema contains **34 tables** grouped into five functional domains:
+The `public` schema contains **38 tables** grouped into five functional domains:
 
-- **Tenant & Access Control (`tenant`, `user_tenants`, `userapp`, `password_reset_tokens`, `userpartymapping`, `ref_accessrole`)** — Multi-tenant isolation, system accounts, and role-based access mappings.
-- **Party, Relationships & Faith Profiles (`party`, `partyrelationship`, `party_religiousprofile`, `partyroleassignment`, `partymode_of_contact`, `ref_partytype`, `ref_relationshiptype`, `ref_role`, `ref_religion`, `religious_denomination`, `partycontacttype`, `ref_status`)** — Organizations, faith bodies, trusts, charities, individuals, hierarchies, roles, contact endpoints, and lifecycle statuses.
+- **Tenant & Access Control (`tenant`, `user_tenants`, `userapp`, `userapp_request`, `password_reset_tokens`, `userpartymapping`)** — Multi-tenant isolation, system accounts, and role-based access mappings.
+- **Party, Relationships & Faith Profiles (`party`, `partyrelationship`, `party_religiousprofile`, `partyroleassignment`, `partymode_of_contact`, `party_directorychoice`, `party_changerequest`, `party_notduplicate`, `party_merge`, `ref_partytype`, `ref_relationshiptype`, `ref_role`, `ref_religion`, `religious_denomination`, `partycontacttype`, `ref_status`)** — Organizations, faith bodies, trusts, charities, individuals, hierarchies, roles, contact endpoints, and lifecycle statuses.
 - **Services, Schedules & Rota Assignments (`partyservice`, `partyserviceschedule`, `activitiesassignment`, `activityassignment_individual`, `ref_servicetype`, `ref_dayofweek`, `ref_timeslot`, `ref_activitytype`)** — Recurring services, weekly schedules, time slots, activity slots, and individual rota/volunteer assignments.
 - **Compliance & Vetting (`individual_compliance`, `ref_compliancechecktype`, `ref_individual_compliancecheck`)** — Vetting checks (DBS, safeguarding, right to work) and check levels tied to role assignments.
 - **Locations & Addresses (`address`, `pincode_lookup`, `city_lookup`, `state_lookup`, `country_lookup`)** — Country, state/region, city, postcode/pincode lookups, and physical addresses.
@@ -21,8 +21,9 @@ The `public` schema contains **34 tables** grouped into five functional domains:
 3. **Member, Leader & Volunteer Role Assignment (`party` -> `partyroleassignment` + `ref_role`)** — Assign individuals (`party`) to ministry or governance roles over a `startdate`–`enddate` window.
 4. **Compliance & Safeguarding Tracking (`partyroleassignment` -> `individual_compliance`)** — Track vetting checks (`DBS`, `Safeguarding Training`, `Right to Work`) per role assignment with `issuedate`, `expirydate`, `issuingauthority`, `checkleveld`, and `statusid`.
 5. **Service Scheduling & Volunteer Rota (`partyservice` -> `partyserviceschedule` -> `activitiesassignment` -> `activityassignment_individual`)** — Define recurring services, weekly schedules (`ref_dayofweek` + `ref_timeslot`), activity slots (`ref_activitytype`), and individual assignments by `assignmentdate`.
-6. **App Login & Role-Based Permissions (`userapp` -> `userpartymapping` + `ref_accessrole`)** — Map authenticated users (`userapp`) to `party` records with scoped access roles.
-7. **UI Dropdown & Reference Data Rule** — Drive dropdowns and status badges dynamically from `ref_*` and `*_lookup` tables rather than hardcoding enum values in frontend code.
+6. **App Login & Role-Based Permissions (`userapp` -> `userpartymapping` + `ref_role`)** — Map authenticated users (`userapp`) to `party` records with a role. `ref_role` is the only role table.
+7. **Family Directory (`party` -> `partyrelationship` + `party_directorychoice`)** — Each family member has a `party` record (type Individual), with or without a login. "Wife Of" and "Child Of" links read from `child_party` to `parent_party`, with one "Child Of" row per parent. Only people with `islisted` true and the status Active may be shown. A row in `party_changerequest` can hide more, but never show more. Show an address only when the husband and the wife both have `showaddress` true, and only the `directoryname` (first name) of anyone with `isunder18` true. Do not list anyone whose `isunder18` is empty.
+8. **UI Dropdown & Reference Data Rule** — Drive dropdowns and status badges dynamically from `ref_*` and `*_lookup` tables rather than hardcoding enum values in frontend code.
 
 ---
 
@@ -38,10 +39,6 @@ erDiagram
     USERAPP ||--o{ PASSWORD_RESET_TOKENS : requests
     USERAPP ||--o{ USERPARTYMAPPING : maps
     PARTY ||--o{ USERPARTYMAPPING : grants_access
-    REF_ACCESSROLE {
-        char ref_accessroleid PK
-        char ref_accessroledesc
-    }
     TENANT {
         uuid tenantid PK
         varchar tenantname
@@ -69,7 +66,7 @@ erDiagram
     USERPARTYMAPPING {
         uuid userid PK
         int partyid PK
-        uuid ref_accessroleid
+        int role_id
     }
 ```
 
@@ -87,6 +84,10 @@ erDiagram
     PARTY ||--o{ PARTYROLEASSIGNMENT : assigned_to
     REF_ROLE ||--o{ PARTYROLEASSIGNMENT : defines_role
     PARTY ||--o{ PARTYMODE_OF_CONTACT : has_contact
+    PARTY ||--o| PARTY_DIRECTORYCHOICE : agreed_to_show
+    PARTY ||--o| PARTY_CHANGEREQUEST : change_waiting
+    PARTY ||--o{ PARTY_NOTDUPLICATE : not_the_same_as
+    PARTY ||--o{ PARTY_MERGE : merged_into
     PARTYCONTACTTYPE ||--o{ PARTYMODE_OF_CONTACT : categorizes_contact
 ```
 ### 3. Services, Schedules & Rota Assignments
@@ -100,7 +101,7 @@ erDiagram
     PARTYSERVICESCHEDULE ||--o{ ACTIVITIESASSIGNMENT : generates_slot
     PARTY ||--o{ ACTIVITIESASSIGNMENT : hosts_activity
     REF_ACTIVITYTYPE ||--o{ ACTIVITIESASSIGNMENT : defines_activity
-    ACTIVITIESASSIGNMENT ||--o| ACTIVITYASSIGNMENT_INDIVIDUAL : staffs
+    ACTIVITIESASSIGNMENT ||--o{ ACTIVITYASSIGNMENT_INDIVIDUAL : staffs
     PARTY ||--o{ ACTIVITYASSIGNMENT_INDIVIDUAL : individual_assigned
 ```
 ### 4. Compliance & Vetting
@@ -119,23 +120,28 @@ erDiagram
     STATE_LOOKUP ||--o{ CITY_LOOKUP : maps_city
     CITY_LOOKUP ||--o{ PINCODE_LOOKUP : maps_pincode
     PINCODE_LOOKUP ||--o{ ADDRESS : locates_address
+    PARTY ||--o{ ADDRESS : has_address
 ```
 
-## Complete Table Reference (32 Tables)
+## Complete Table Reference (38 Tables)
 
 | Domain | Table | Purpose |
 | :--- | :--- | :--- |
 | Tenant & Access | `tenant` | Top-level tenants (`tenantid`, `tenantname`, `createddate`, `slug`, `logo_url`, `statusid`). |
 | Tenant & Access | `user_tenants` | Links `userapp` accounts to `tenant` records with a role from `ref_role`. |
 | Tenant & Access | `userapp` | System user accounts (`userid`, `username`, `status`, login/create timestamps). |
+| Tenant & Access | `userapp_request` | Logins an admin has not decided about yet, because the person may be in the church already. |
 | Tenant & Access | `password_reset_tokens` | Hashed, expiring password-reset tokens per `userapp` account. |
-| Tenant & Access | `userpartymapping` | Links `userapp` accounts to `party` records and access roles. |
-| Tenant & Access | `ref_accessrole` | Lookup of application access roles (Admin, Coordinator, Volunteer/Viewer, Read Only). |
+| Tenant & Access | `userpartymapping` | Links `userapp` accounts to `party` records, with a role from `ref_role`. |
 | Party & Faith | `party` | Core organizations, faith bodies, trusts, charities, and individuals. |
-| Party & Faith | `party_religiousprofile` | Faith, governance, mission, and registration identifiers (charity, CIC, trust). |
+| Party & Faith | `party_religiousprofile` | Faith, governance, mission, and registration identifiers (charity, CIC, trust). The denomination is optional. |
 | Party & Faith | `partyrelationship` | Parent-child party relationships with effective date ranges (`validfromdate`, `validtodate`). |
 | Party & Faith | `partyroleassignment` | Role assignments for parties over a date range (`startdate`, `enddate`). |
 | Party & Faith | `partymode_of_contact` | Contact values (email, phone, mobile, website, social) and primary flag. |
+| Party & Faith | `party_changerequest` | What a member asked to change about someone in their family, or to remove them, until an admin decides. |
+| Party & Faith | `party_directorychoice` | What each person agreed to show in the family directory, who agreed and when. No row means not listed. |
+| Party & Faith | `party_notduplicate` | Pairs of people who look alike and are two people, so that no admin is asked again. |
+| Party & Faith | `party_merge` | A note of each record that was merged into another, by whom and when. |
 | Party & Faith | `ref_partytype` | Lookup of party classifications (Church, Mosque, Temple, Charity, Trust, Diocese, Individual). |
 | Party & Faith | `ref_relationshiptype` | Lookup of relationship types (Belongs to, Under Authority Of, Branch Of, Affiliated With). |
 | Party & Faith | `ref_role` | Lookup of organizational, ministry, and governance roles. |
@@ -144,8 +150,8 @@ erDiagram
 | Party & Faith | `partycontacttype` | Lookup of contact methods (Email, Phone, Mobile, Website, Fax, Social Media, Postal Address). |
 | Party & Faith | `ref_status` | Lookup of lifecycle statuses (Active, Inactive, Pending, Suspended, Closed, Archived, Draft). |
 | Services & Rota | `partyservice` | Services or recurring programs offered by a party. |
-| Services & Rota | `partyserviceschedule` | Schedule entries linking a service to days of the week and time slots. |
-| Services & Rota | `activitiesassignment` | Planned activity slots tied to a party, service, and service schedule. |
+| Services & Rota | `partyserviceschedule` | Schedule entries linking a service to days of the week and time slots, with optional first and last dates. |
+| Services & Rota | `activitiesassignment` | Planned activity slots tied to a party, service, and service schedule, with an optional last date. |
 | Services & Rota | `activityassignment_individual` | Individual assignments to an activity slot on a specific `assignmentdate`. |
 | Services & Rota | `ref_servicetype` | Lookup of service types (Sunday Worship, Daily Prayer, Youth Service, Bible Study, Festival Service). |
 | Services & Rota | `ref_dayofweek` | Lookup of days of the week (Monday through Sunday). |
@@ -154,7 +160,7 @@ erDiagram
 | Compliance | `individual_compliance` | Vetting/compliance records (DBS, safeguarding, right to work) with issue and expiry dates. |
 | Compliance | `ref_compliancechecktype` | Lookup of compliance check categories. |
 | Compliance | `ref_individual_compliancecheck` | Lookup of vetting check levels (Basic, Standard, Enhanced). |
-| Locations | `address` | Physical street addresses linked to postcode/city/state/country lookup values. |
+| Locations | `address` | Physical street addresses of a `party`, linked to postcode/city/state/country lookup values. |
 | Locations | `pincode_lookup` | Lookup of postcodes/pincodes mapped to city, state, and country. |
 | Locations | `city_lookup` | Lookup of cities mapped to state and country. |
 | Locations | `state_lookup` | Lookup of states or regions mapped to country. |
@@ -164,7 +170,7 @@ erDiagram
 
 ## Admin Accounts
 
-Only a logged-in admin can create accounts through `POST /register`. Each new account is linked to that admin's own church in `user_tenants`, without a role, which the app shows as "Member". An admin is a user whose row in `user_tenants` has the "Platform Admin" role. To create the first admin of a new database, or to make an existing account an admin, run this from the project root on a computer that has the `.env` file:
+Only a logged-in admin can create accounts through `POST /register`. Each new account is linked to that admin's own church in `user_tenants` and to a person in `party`. An admin is a user whose row in `user_tenants` has the "Platform Admin" role. To create the first admin of a new database, or to make an existing account an admin, run this from the project root on a computer that has the `.env` file:
 
 ```
 python -m app.create_admin --username you@example.com
@@ -173,6 +179,50 @@ python -m app.create_admin --username you@example.com
 New accounts get the "Member" role, which gives no admin access.
 
 In the app, admins can list the members of their own church, change a member's role, and deactivate or reactivate an account. The routes are in `app/api/members.py`. An admin cannot change their own role or status, and cannot deactivate someone who also belongs to another church, because the account status is shared by all of a person's churches.
+
+## Family Directory
+
+Members open **Church directory** to search for people in their own church, and **My directory listing** to choose what others see of them. In **My family** they add their husband or wife and children. A person added there has `party.operation_status` Pending, and only their family and the admins see them until an admin approves them in **Family requests**. Declining deletes what was entered. Members can also ask to change or remove someone approved, which waits in `party_changerequest` for an admin. What they take off the directory is hidden at once, and anything new is shown only after approval. Admins can add, change and remove family members themselves, with or without an app login, from a member's **Family and directory** or from the family's page in the directory. The routes are in `app/api/directory.py`, the rules in `app/services/directory.py` and the screens in `mobile_app/directory_screens.py`.
+
+- Nobody is listed until they agree. For someone without a login, the admin records how and when they agreed. Someone with a login chooses for themselves, and an admin can only hide them.
+- Under 18s appear by first name only, on their parents' page, and only if a parent agreed. Their contact details are not stored.
+- A new login gets its `party` record at once. An older login may get it the first time its family or listing is saved. A person in two churches has one record in each.
+- Towns come from `city_lookup`. Add a row there to offer another town. Postcodes are added to `pincode_lookup` as they are entered.
+
+## One Record for Each Person
+
+Someone can be added to a family first and get a login later. So that they are not entered twice, the app compares names, mobiles, emails and addresses, and an admin decides. It never joins two people by itself. The routes are in `app/api/duplicates.py`, the matching rules in `app/services/matching.py`, the rest in `app/services/duplicates.py` and `app/services/logins.py`, and the screens in `mobile_app/duplicate_screens.py`.
+
+| Match | Shown as |
+| :--- | :--- |
+| Same or similar name, and the same mobile or email | Very likely the same person |
+| Same or similar name, and the same address | Probably the same person |
+| Same or similar name only | Possible match, please check |
+| Another name, but the same mobile, email or address | May be family. Shown only while a login is created. |
+
+- **Register member** looks for a match before it creates a login. The admin connects the login to the person who is there, creates a new person, or decides later, which keeps the login in `userapp_request`.
+- **Possible duplicates** lists people who may be entered twice. It is worked out each time, so it follows every change. "Different people" is remembered in `party_notduplicate`.
+- **Merging** keeps the older record. The family, roles, checks and rota move to it, and `party_merge` says who merged them. If both have a login, the admin chooses one and the other is deactivated. A merge can't be undone in the app, and it never shows more in the directory than was agreed.
+- **Invite to app**, on a person's record, creates a login that is connected from the start. People without a login are under **Members**, **No login**.
+- Someone whose details were entered by others is asked to check them when they first sign in (`needsconfirming` in `party_directorychoice`). From then on, only they can change them.
+- The admin types a temporary password for each new member and shares it with them. To email new members a link to choose their own password instead, which works for 7 days, set `INVITE_BY_EMAIL=true` in `.env`, together with the mail settings under Password Reset.
+
+## Services and Rotas
+
+Admins open **Services and rota** to add weekly services, the jobs each one needs, and who does each job on which date. Members see their own dates in **My rota**. The routes are in `app/api/rota.py`, the rules in `app/services/rota.py` and the screens in `mobile_app/rota_screens.py`.
+
+- `startdate` and `enddate` in `partyserviceschedule`, and `enddate` in `activitiesassignment`, say when a service or job starts and stops. Stopping one keeps its past rotas, and a rota from the past can't be changed.
+- Every service repeats weekly. A time that is not in `ref_timeslot` is added when an admin enters it.
+- Under 18s and people waiting for approval can't be chosen. Someone with two jobs at one service gets a warning.
+- Members see the names of people doing the same job on the same date, including people who are not in the directory, but no contact details.
+
+## Church Details, Roles and Safeguarding Checks
+
+Only admins see these, for their own church. The routes are in `app/api/church.py` and `app/api/serving.py`.
+
+- **Church details** belong to the church's own `party` record. It is created the first time an admin saves, if it is missing.
+- **Roles** in `partyroleassignment`, such as Pastor, say how someone serves. They give no access to the app, which comes from `user_tenants`.
+- **Safeguarding checks** each belong to a role. The app works out Active, Pending or Expired from the dates, because nobody updates `statusid` when a check runs out. Certificates and certificate numbers are not stored.
 
 ## Password Reset
 
@@ -191,10 +241,31 @@ The link needs the app running in the browser: `python mobile_app/mobile_app.py 
 | `RESET_LINK_BASE_URL` | Page the link opens. Default `http://127.0.0.1:8550/reset-password`, which works only on the computer that runs the app. |
 | `RESET_TOKEN_EXPIRE_MINUTES` | How long the link works. Default `30`. |
 
+After 10 wrong passwords in 15 minutes, an account has to wait before the next try. A new password from a reset link works straight away. Reset emails are limited to 5 an hour for each account. There are also limits for each internet address, in `app/core/rate_limit.py`.
+
+## Hosting on Render
+
+`python -m app.web` runs the backend and the app as one web service. The app opens at `/` and the backend answers under `/api`. `render.yaml` holds the settings for [Render](https://render.com), in the Frankfurt region.
+
+1. In the [Render dashboard](https://dashboard.render.com), choose **New**, then **Blueprint**, and connect this repository.
+2. Render asks for `DATABASE_URL`. Use the **Session pooler** address from **Connect** in Supabase. Its host ends in `pooler.supabase.com`. The direct address does not work from Render, which has no IPv6. Type it into Render only, never into a file in this repository.
+3. Create the service. When it is live, open its web address and sign in.
+
+It starts on Render's free plan, for trying it out. The free service sleeps after 15 minutes without visitors and takes about a minute to wake. It cannot send email through ports 25, 465 or 587, so **Forgot Password** says that reset emails are not switched on.
+
+For real use, change `plan` in `render.yaml` to `0.5c-512mb`, which is a paid plan. Then add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `MAIL_FROM` under **Environment** in Render, with the same values as in your `.env`.
+
+Render makes up `SECRET_KEY` itself. Reset links use the service's own web address. If you add your own domain, set `RESET_LINK_BASE_URL` to `https://<your domain>/reset-password`.
+
+Every change merged into `main` goes live by itself, and signs everyone out. Run only one instance, because sign-ins and the limits on attempts are kept in memory.
+
 ## Schema Maintenance Notes
 
-- Full SQL DDL lives in `schema.sql` (live structure as of 2026-12-23, in the layout of `pg_dump --schema-only --schema=public --no-owner --no-privileges`).
-- Note that `schema.sql` currently contains duplicate foreign key constraints on `party` (`party_operation_status_fkey` / `party_operation_status_fkey1` and `party_partytypeid_fkey` / `party_partytypeid_fkey1`) and `pincode_lookup` (`pincode_lookup_citynamecode_countrycode_statecode_fkey` and `..._fkey1`), plus a type mismatch between `ref_accessrole.ref_accessroleid` (`character(18)`) and `userpartymapping.ref_accessroleid` (`uuid`)—worth cleaning up before production rollout.
+- Scripts for changes to the live database are in `database/changes`. The top of each file says whether it has been applied.
+- Full SQL DDL lives in `schema.sql` (live structure as of 2026-12-24, in the layout of `pg_dump --schema-only --schema=public --no-owner --no-privileges`).
+- Every table records who created and last changed each record: `createddate`, `createdby`, `lastupdateddate` and `lastupdatedby`. Three older tables name one of the dates differently: `userapp.createdate`, `password_reset_tokens.created_at` and `party_directorychoice.updateddate`. The "by" columns hold a `userapp.userid`.
+- `createddate` fills itself in. The backend must set the other three in every statement that adds or changes a record (see `app/models/audit.py`). Changes made directly in Supabase do not fill in who made them. Empty means not known, or never changed.
+- Ids are numbered automatically in `party`, the service, rota, role, contact, address, relationship, profile and compliance tables. Leave the id out when you insert a record.
 - 
 
 

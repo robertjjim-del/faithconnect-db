@@ -1,7 +1,9 @@
 -- Support members who belong to more than one church.
 --
--- NOT YET APPLIED to the live database. Run it once, after approval.
--- To undo it, run 2026-12-23_multi_church_members_undo.sql.
+-- DO NOT RUN. This was not chosen and was never applied to the live database.
+-- On 2026-12-24 the smaller change in 2026-12-24_one_role_table.sql was applied
+-- instead. That already did part of section 7, so this script now stops with an
+-- error and changes nothing. It is kept only as a record of the design.
 --
 -- Design: each tenant keeps its own private `party` record for a person.
 --   * Churches in the same tenant share that record, with one

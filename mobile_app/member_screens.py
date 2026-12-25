@@ -17,6 +17,7 @@ LINE = "#DCE3EE"
 AMBER = "#8A4B00"
 
 NO_ROLE = "No role set"
+NO_LOGIN = "No login"
 FILTERS = {
     "All": lambda m: True,
     "Active": lambda m: m["is_active"],
@@ -89,10 +90,17 @@ def status_chip(member: dict) -> ft.Control:
 
 
 class MemberScreens:
-    def __init__(self, page: ft.Page, call_api, on_open_member):
+    def __init__(self, page: ft.Page, call_api, in_background, on_open_member, on_open_family,
+                 on_open_record, on_open_person):
         self.page = page
         self.call_api = call_api
+        self.in_background = in_background
         self.on_open_member = on_open_member
+        self.on_open_family = on_open_family
+        self.on_open_record = on_open_record
+        self.on_open_person = on_open_person
+        # People in the church who cannot sign in, such as someone's wife or child.
+        self.people: list[dict] = []
         self.members: list[dict] = []
         self.roles: list[dict] = []
         self.current: dict | None = None
@@ -136,7 +144,7 @@ class MemberScreens:
     # --- Data ---
     def clear(self):
         """Forget everything, so the next person to sign in starts fresh."""
-        self.members, self.roles, self.current = [], [], None
+        self.members, self.roles, self.current, self.people = [], [], None, []
         self.search.value = ""
         self.filter_name = "All"
         self._draw_list()
@@ -148,6 +156,15 @@ class MemberScreens:
         if members is None:
             return False
         self.members = members
+        self._draw_list()
+        return True
+
+    def load_people(self) -> bool:
+        """Fetch the people without a login again. Returns False if that failed."""
+        people = self.call_api("GET", "/admin/people-without-login")
+        if people is None:
+            return False
+        self.people = people
         self._draw_list()
         return True
 
@@ -165,20 +182,32 @@ class MemberScreens:
         self._pick_filter("All")
 
     def _draw_list(self):
-        found = find_members(self.members, self.search.value or "", self.filter_name)
+        if self.filter_name == NO_LOGIN and not self.people:
+            self.filter_name = "All"
         self.filter_row.controls = [
             self._filter_button(name)
             for name in FILTERS
             # New members get the Member role, so "No role" is only for older accounts.
             if name != "No role" or name == self.filter_name or any(map(FILTERS[name], self.members))
         ]
+        if self.people:
+            self.filter_row.controls.append(self._filter_button(NO_LOGIN))
+        if self.filter_name == NO_LOGIN:
+            words = (self.search.value or "").lower().split()
+            people = [p for p in self.people if all(w in p["name"].lower() for w in words)]
+            self.count_text.value = "In your church, but can’t sign in to the app"
+            self.rows.controls = [self._person_row(p) for p in people] or [self._no_match()]
+            return
+        found = find_members(self.members, self.search.value or "", self.filter_name)
         noun = "member" if len(found) == 1 else "members"
         self.count_text.value = f"{len(found)} {noun}, A to Z by surname"
         self.rows.controls = [self._row(m) for m in found] or [self._no_match()]
 
     def _filter_button(self, name: str) -> ft.Control:
         chosen = name == self.filter_name
-        count = sum(map(FILTERS[name], self.members))
+        count = (
+            len(self.people) if name == NO_LOGIN else sum(map(FILTERS[name], self.members))
+        )
         return ft.Container(
             content=ft.Text(
                 f"{name} {count}",
@@ -197,6 +226,23 @@ class MemberScreens:
     def _row(self, member: dict) -> ft.Control:
         name = full_name(member) + (" (you)" if member["is_you"] else "")
         role = member["role_name"]
+        return self._list_row(
+            member, name, role or NO_ROLE, INK if role else AMBER, status_chip(member),
+            lambda _e: self.open(member),
+        )
+
+    def _person_row(self, person: dict) -> ft.Control:
+        first, _, last = person["name"].partition(" ")
+        place = person["relationship"]
+        return self._list_row(
+            {"firstname": first, "lastname": last, "username": None}, person["name"],
+            f"{place.capitalize()} of {person['family_of']}" if place else "No family listed",
+            MUTED, None,
+            lambda _e: self.on_open_person(person["party_id"]),
+        )
+
+    def _list_row(self, member: dict, name: str, subtitle: str, color: str,
+                  chip: ft.Control | None, on_click) -> ft.Control:
         return ft.Container(
             content=ft.Row(
                 [
@@ -211,12 +257,12 @@ class MemberScreens:
                                 max_lines=1,
                                 overflow=ft.TextOverflow.ELLIPSIS,
                             ),
-                            ft.Text(role or NO_ROLE, size=14, color=INK if role else AMBER),
+                            ft.Text(subtitle, size=14, color=color),
                         ],
                         spacing=2,
                         expand=True,
                     ),
-                    status_chip(member),
+                    *([chip] if chip else []),
                     ft.Icon(ft.Icons.CHEVRON_RIGHT, color=MUTED, size=20),
                 ],
                 spacing=12,
@@ -224,7 +270,7 @@ class MemberScreens:
             padding=ft.Padding.only(left=16, right=10, top=11, bottom=11),
             border=ft.Border.only(bottom=ft.BorderSide(1, LINE)),
             ink=True,
-            on_click=lambda _e: self.open(member),
+            on_click=self.in_background(on_click),
         )
 
     def _no_match(self) -> ft.Control:
@@ -287,6 +333,20 @@ class MemberScreens:
             ]
         else:
             controls += [self._role_picker(), self._status_button()]
+        controls += [
+            ft.OutlinedButton(
+                "Family and directory",
+                icon=ft.Icons.PEOPLE_OUTLINE,
+                height=48,
+                on_click=self.in_background(self.on_open_family),
+            ),
+            ft.OutlinedButton(
+                "Person record and history",
+                icon=ft.Icons.HISTORY,
+                height=48,
+                on_click=self.in_background(self.on_open_record),
+            ),
+        ]
         self.details_view.controls = controls
 
     def _detail(self, label: str, value: str) -> ft.Control:
@@ -353,7 +413,7 @@ class MemberScreens:
                 {"role_id": role_id},
             )
         else:
-            self._save({"role_id": role_id})
+            self.in_background(self._save)({"role_id": role_id})
 
     def _status_clicked(self, _e):
         if self.current["is_active"]:
@@ -364,7 +424,7 @@ class MemberScreens:
                 {"status": "inactive"},
             )
         else:
-            self._save({"status": "active"})
+            self.in_background(self._save)({"status": "active"})
 
     def _confirm(self, title: str, message: str, action: str, change: dict):
         def cancel(_e):
@@ -375,7 +435,7 @@ class MemberScreens:
 
         def proceed(_e):
             self.page.pop_dialog()
-            self._save(change)
+            self.in_background(self._save)(change)
 
         self.page.show_dialog(
             ft.AlertDialog(

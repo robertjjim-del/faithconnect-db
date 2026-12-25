@@ -4,7 +4,6 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from sqlalchemy import text
 
-from app.db.session import engine
 from app.services import email as email_service
 from tests.test_auth_security import (  # noqa: F401
     add_user,
@@ -14,25 +13,6 @@ from tests.test_auth_security import (  # noqa: F401
 )
 
 NEW_PASSWORD = "brand-new-password"
-
-
-@pytest.fixture(autouse=True)
-def reset_table(db):  # noqa: F811
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                "CREATE TABLE password_reset_tokens ("
-                "token_id bigserial PRIMARY KEY, "
-                "userid uuid NOT NULL REFERENCES userapp ON DELETE CASCADE, "
-                "token_hash varchar(128) NOT NULL UNIQUE, expires_at timestamptz NOT NULL, "
-                "used_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), "
-                "requested_ip varchar(64))"
-            )
-        )
-    yield
-    db.rollback()
-    with engine.begin() as conn:
-        conn.execute(text("DROP TABLE password_reset_tokens"))
 
 
 @pytest.fixture
@@ -118,6 +98,18 @@ def test_link_works_once_and_only_the_newest(client, db, mail):  # noqa: F811
     assert reset(client, new).status_code == 400
 
 
+def test_reset_is_recorded_as_a_change_by_the_member(client, db, mail):  # noqa: F811
+    user_id = add_user(db, "member@x.org")
+    forgot(client)
+    assert reset(client, link_token(mail.sent[0])).status_code == 200
+    for table in ("userapp", "password_reset_tokens"):
+        row = db.execute(
+            text(f"SELECT lastupdateddate, lastupdatedby::text FROM {table}")
+        ).one()
+        assert row.lastupdateddate is not None
+        assert row.lastupdatedby == user_id
+
+
 def test_refused_password_does_not_use_up_the_link(client, db, mail):  # noqa: F811
     add_user(db, "member@x.org")
     forgot(client)
@@ -161,3 +153,14 @@ def test_port_465_uses_tls_from_the_start(client, db, mail, monkeypatch):  # noq
     forgot(client)
     assert mail.calls == ["connect smtp.test:465", "login"]
     assert len(mail.sent) == 1
+
+
+def test_hosted_without_a_mail_server_says_so(client, db, monkeypatch):  # noqa: F811
+    add_user(db, "member@x.org")
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    for name in ("member@x.org", "nobody@x.org"):
+        response = forgot(client, name)
+        assert response.status_code == 503
+        assert "not switched on" in response.json()["detail"]
+    assert db.execute(text("SELECT count(*) FROM password_reset_tokens")).scalar() == 0

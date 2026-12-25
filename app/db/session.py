@@ -21,12 +21,13 @@ if not DATABASE_URL:
 # Shared SQLAlchemy engine (e.g., Supabase PostgreSQL pooler).
 # - `pool_pre_ping=True`: tests connections before checkout to avoid stale-socket errors.
 # - `pool_size` / `max_overflow`: tune down if running multiple workers/instances
-#   so you don't exhaust Postgres/pooler connection limits.
+#   so you don't exhaust Postgres/pooler connection limits. Supabase's pooler
+#   allows 15 in total on its smallest size.
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
-    pool_size=10,
-    max_overflow=20,
+    pool_size=5,
+    max_overflow=5,
 )
 
 # ==============================================================================

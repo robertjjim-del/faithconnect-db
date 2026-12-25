@@ -100,14 +100,16 @@ def update_member(
         raise MemberChangeRefusedError("You cannot change your own role or status.")
 
     if "role_id" in changes:
-        _set_role(db, tenant_id, user_id, changes["role_id"])
+        _set_role(db, tenant_id, admin_id, user_id, changes["role_id"])
     if changes.get("status") is not None:
-        _set_status(db, tenant_id, user_id, changes["status"])
+        _set_status(db, tenant_id, admin_id, user_id, changes["status"])
     db.commit()
     return get_member(db, tenant_id, admin_id, user_id)
 
 
-def _set_role(db: Session, tenant_id: str, user_id: str, role_id: int | None) -> None:
+def _set_role(
+    db: Session, tenant_id: str, admin_id: str, user_id: str, role_id: int | None
+) -> None:
     if role_id is not None:
         known = db.execute(
             text("SELECT 1 FROM public.ref_role WHERE roleid = :role_id"),
@@ -117,14 +119,22 @@ def _set_role(db: Session, tenant_id: str, user_id: str, role_id: int | None) ->
             raise MemberChangeRefusedError("That role does not exist.")
     db.execute(
         text(
-            "UPDATE public.user_tenants SET role_id = :role_id "
+            "UPDATE public.user_tenants SET role_id = :role_id, "
+            "lastupdateddate = now(), lastupdatedby = CAST(:admin_id AS uuid) "
             "WHERE userid = CAST(:user_id AS uuid) AND tenantid = CAST(:tenant_id AS uuid)"
         ),
-        {"role_id": role_id, "user_id": user_id, "tenant_id": tenant_id},
+        {
+            "role_id": role_id,
+            "admin_id": admin_id,
+            "user_id": user_id,
+            "tenant_id": tenant_id,
+        },
     )
 
 
-def _set_status(db: Session, tenant_id: str, user_id: str, status: str) -> None:
+def _set_status(
+    db: Session, tenant_id: str, admin_id: str, user_id: str, status: str
+) -> None:
     # The status belongs to the login, not to the church, so changing it would
     # also affect every other church the person belongs to.
     elsewhere = db.execute(
@@ -140,6 +150,10 @@ def _set_status(db: Session, tenant_id: str, user_id: str, status: str) -> None:
             "activated or deactivated here."
         )
     db.execute(
-        text("UPDATE public.userapp SET status = :status WHERE userid = CAST(:user_id AS uuid)"),
-        {"status": status, "user_id": user_id},
+        text(
+            "UPDATE public.userapp SET status = :status, "
+            "lastupdateddate = now(), lastupdatedby = CAST(:admin_id AS uuid) "
+            "WHERE userid = CAST(:user_id AS uuid)"
+        ),
+        {"status": status, "admin_id": admin_id, "user_id": user_id},
     )

@@ -46,27 +46,32 @@ class UserRepository:
         """Fetch a user by primary key, or `None` if not found."""
         return self.db.get(User, uuid.UUID(str(user_id)))
 
-    def create(self, user: User, tenant_id: str | None = None) -> User:
+    def create(self, user: User, tenant_id: str | None = None, commit: bool = True) -> User:
         """Persist a new `User`, linked to a church when `tenant_id` is given.
 
         The link gets the Member role, which gives no admin access. It stays empty,
-        with the same effect, if `ref_role` has no Member role.
+        with the same effect, if `ref_role` has no Member role. With `commit` false,
+        the caller commits, together with what else belongs to the new login.
         """
         self.db.add(user)
         if tenant_id is not None:
             self.db.flush()
             self.db.execute(
                 text(
-                    "INSERT INTO public.user_tenants (userid, tenantid, role_id) "
+                    "INSERT INTO public.user_tenants (userid, tenantid, role_id, createdby) "
                     "VALUES (CAST(:user_id AS uuid), CAST(:tenant_id AS uuid), "
-                    "(SELECT roleid FROM public.ref_role WHERE rolename = :role_name))"
+                    "(SELECT roleid FROM public.ref_role WHERE rolename = :role_name), :created_by)"
                 ),
                 {
                     "user_id": str(user.userid),
                     "tenant_id": str(tenant_id),
                     "role_name": MEMBER_ROLE_NAME,
+                    "created_by": user.createdby,
                 },
             )
-        self.db.commit()
-        self.db.refresh(user)
+        if commit:
+            self.db.commit()
+            self.db.refresh(user)
+        else:
+            self.db.flush()
         return user
