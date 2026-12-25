@@ -150,7 +150,7 @@ erDiagram
 | Party & Faith | `partycontacttype` | Lookup of contact methods (Email, Phone, Mobile, Website, Fax, Social Media, Postal Address). |
 | Party & Faith | `ref_status` | Lookup of lifecycle statuses (Active, Inactive, Pending, Suspended, Closed, Archived, Draft). |
 | Services & Rota | `partyservice` | Services or recurring programs offered by a party. |
-| Services & Rota | `partyserviceschedule` | Schedule entries linking a service to days of the week and time slots, with optional first and last dates. |
+| Services & Rota | `partyserviceschedule` | Schedule entries linking a service to days of the week and time slots, with optional first and last dates. Special services have one date and can have their own name. |
 | Services & Rota | `activitiesassignment` | Planned activity slots tied to a party, service, and service schedule, with an optional last date. |
 | Services & Rota | `activityassignment_individual` | Individual assignments to an activity slot on a specific `assignmentdate`. |
 | Services & Rota | `ref_servicetype` | Lookup of service types (Sunday Worship, Daily Prayer, Youth Service, Bible Study, Festival Service). |
@@ -209,10 +209,13 @@ Someone can be added to a family first and get a login later. So that they are n
 
 ## Services and Rotas
 
-Admins open **Services and rota** to add weekly services, the jobs each one needs, and who does each job on which date. Members see their own dates in **My rota**. The routes are in `app/api/rota.py`, the rules in `app/services/rota.py` and the screens in `mobile_app/rota_screens.py`.
+Admins open **Services and rota** to add services, the jobs each one needs, and who does each job on which date. Members see their own dates in **My rota**. The routes are in `app/api/rota.py`, the rules in `app/services/rota.py` and the screens in `mobile_app/rota_screens.py`.
 
 - `startdate` and `enddate` in `partyserviceschedule`, and `enddate` in `activitiesassignment`, say when a service or job starts and stops. Stopping one keeps its past rotas, and a rota from the past can't be changed.
-- Every service repeats weekly. A time that is not in `ref_timeslot` is added when an admin enters it.
+- A service repeats every week, or is special (`isspecial`) and takes place once, on its `startdate`. Choosing several dates adds a special service for each one, with its own times and rota.
+- `servicename` is a name of the church's own, such as Christmas Service. If it is empty, the name comes from `ref_servicetype`.
+- An end that is earlier than the start is on the next day, such as 23:00 to 00:15.
+- The calendar and the time picker are in `mobile_app/calendar_fields.py`. A time that is not in `ref_timeslot` is added when an admin enters it.
 - Under 18s and people waiting for approval can't be chosen. Someone with two jobs at one service gets a warning.
 - Members see the names of people doing the same job on the same date, including people who are not in the directory, but no contact details.
 

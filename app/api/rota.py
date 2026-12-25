@@ -1,4 +1,4 @@
-"""Routes for weekly services and rotas. Everyone sees only their own church."""
+"""Routes for services and rotas. Everyone sees only their own church."""
 
 from datetime import date
 from typing import Annotated, Any
@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_admin, require_member
 from app.core.logger import get_logger
 from app.db.session import get_db
-from app.schemas.rota import NewJob, NewService, RotaPerson, ServiceTime, StopJob
+from app.schemas.rota import NewJob, NewService, RotaPerson, ServiceChange, StopJob
 from app.services import people, rota
 
 router = APIRouter(tags=["rota"])
@@ -52,13 +52,15 @@ def add_service(new: NewService, admin: Admin, db: Db) -> dict[str, Any]:
 
 
 @router.put("/admin/services/{service_id}")
-def change_time(service_id: int, time: ServiceTime, admin: Admin, db: Db) -> dict[str, Any]:
-    return rota.change_time(db, admin["tenant_id"], admin["user_id"], service_id, time)
+def change_service(
+    service_id: int, change: ServiceChange, admin: Admin, db: Db
+) -> dict[str, Any]:
+    return rota.change_service(db, admin["tenant_id"], admin["user_id"], service_id, change)
 
 
 @router.post("/admin/services/{service_id}/stop")
 def stop_service(service_id: int, admin: Admin, db: Db) -> dict[str, Any]:
-    """Stop a weekly service from today. Rotas from the past are kept."""
+    """Stop a weekly service from today, or take off a special one. Rotas from the past are kept."""
     found = rota.stop_service(db, admin["tenant_id"], admin["user_id"], service_id)
     logger.info("Service id=%s stopped by admin userid=%s", service_id, admin["user_id"])
     return found

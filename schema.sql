@@ -583,7 +583,10 @@ CREATE TABLE public.partyserviceschedule (
     lastupdatedby uuid,
     startdate date,
     enddate date,
-    CONSTRAINT partyserviceschedule_dates_check CHECK ((enddate >= startdate))
+    servicename text,
+    isspecial boolean DEFAULT false NOT NULL,
+    CONSTRAINT partyserviceschedule_dates_check CHECK ((enddate >= startdate)),
+    CONSTRAINT partyserviceschedule_special_check CHECK (((NOT isspecial) OR ((startdate IS NOT NULL) AND (enddate IS NOT NULL) AND (startdate = enddate))))
 );
 
 
