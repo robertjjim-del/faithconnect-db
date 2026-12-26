@@ -108,3 +108,15 @@ def get_user_tenant_role(
         "role_name": role_name,
         "role": normalize_role(role_name),
     }
+
+
+def list_churches(db: Any, user_id: str) -> list[dict[str, str]]:
+    """The churches that a login opens, A to Z."""
+    return [dict(row) for row in db.execute(
+        text(
+            "SELECT t.tenantid::text AS tenant_id, trim(t.tenantname) AS tenant_name "
+            "FROM public.user_tenants ut JOIN public.tenant t ON t.tenantid = ut.tenantid "
+            "WHERE ut.userid = CAST(:user_id AS uuid) ORDER BY lower(t.tenantname), t.tenantid"
+        ),
+        {"user_id": str(user_id)},
+    ).mappings()]

@@ -3,7 +3,8 @@
 1. An admin turns the code on. It opens the app at `/join/<code>`.
 2. Someone enters their details. If the app can send email, they also enter a number
    that was sent to their address, which proves that it is theirs.
-3. They wait in `userapp_request`, with no login. An admin approves or declines them.
+3. They wait in `userapp_request`. An admin approves or declines them. Someone who has a
+   login at another church keeps it, with its password, and it then opens both churches.
 
 Until an email address is confirmed nothing is stored: the details travel in a signed
 ticket. Nobody who registers is told whether a person or an email is known already.
@@ -122,14 +123,14 @@ def sign_up(db: Session, code: str, new: SignUp) -> dict[str, Any]:
         return {"status": "waiting", "email_confirmed": False}
 
     number = f"{secrets.randbelow(10**6):06}"
-    is_known = _has_login(db, new.email)
+    has_login, is_member = _login_of(db, church["tenant_id"], new.email)
     # Give the connection back before waiting for the mail server.
     db.rollback()
     try:
-        if is_known:
+        if is_member:
             email.send_known_login_email(new.email, church["name"])
         else:
-            email.send_join_number_email(new.email, church["name"], number, TICKET_MINUTES)
+            email.send_join_number_email(new.email, church["name"], number, TICKET_MINUTES, has_login)
     except smtplib.SMTPRecipientsRefused as exc:
         raise RefusedError(BAD_EMAIL) from exc
     except (OSError, ValueError) as exc:
@@ -142,7 +143,7 @@ def sign_up(db: Session, code: str, new: SignUp) -> dict[str, Any]:
         {
             "purpose": TICKET, "church": church["tenant_id"], "new": _details(new),
             "password": hashed, "salt": salt,
-            "check": _check_of(salt, new.email, "" if is_known else number),
+            "check": _check_of(salt, new.email, "" if is_member else number),
         },
         timedelta(minutes=TICKET_MINUTES),
     )
@@ -163,7 +164,9 @@ def confirm(db: Session, code: str, ticket: str, number: str) -> dict[str, Any]:
     if not hmac.compare_digest(claims["check"], _check_of(claims["salt"], new["email"], number)):
         raise RefusedError("That is not the code in the email. Please check it and try again.")
     _put_on_list(db, church["tenant_id"], new, claims["password"], is_confirmed=True)
-    return {"status": "waiting", "email_confirmed": True}
+    # The address is theirs, so they may know. Anyone else is never told.
+    has_login, _ = _login_of(db, church["tenant_id"], new["email"])
+    return {"status": "waiting", "email_confirmed": True, "has_login": has_login}
 
 
 def _details(new: SignUp) -> dict[str, Any]:
@@ -198,11 +201,17 @@ def _check_email(address: str) -> None:
         raise RefusedError(BAD_EMAIL) from exc
 
 
-def _has_login(db: Session, address: str) -> bool:
-    return db.execute(
-        text("SELECT 1 FROM public.userapp WHERE lower(username) = :address"),
-        {"address": address},
-    ).first() is not None
+def _login_of(db: Session, tenant_id: str, address: str) -> tuple[bool, bool]:
+    """Whether this email has a login, and whether that login opens this church."""
+    row = db.execute(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM public.user_tenants ut WHERE ut.userid = u.userid "
+            "AND ut.tenantid = CAST(:tenant_id AS uuid)) "
+            "FROM public.userapp u WHERE lower(u.username) = :address"
+        ),
+        {"address": address, "tenant_id": tenant_id},
+    ).first()
+    return row is not None, row is not None and row[0]
 
 
 def _put_on_list(
@@ -253,7 +262,7 @@ def waiting(db: Session, tenant_id: str) -> list[dict[str, Any]]:
         {
             **{k: r[k] for k in (
                 "request_id", "username", "firstname", "lastname", "mobile", "asked_on",
-                "email_confirmed", "has_login")},
+                "email_confirmed", "has_login", "is_member")},
             "matches": matches,
         }
         for r, matches in zip(rows, found, strict=True)
@@ -263,14 +272,17 @@ def waiting(db: Session, tenant_id: str) -> list[dict[str, Any]]:
 def approve(
     db: Session, tenant_id: str, church: str, by: str, request_id: int, answer: Approval
 ) -> tuple[dict[str, Any], Callable[[], None] | None]:
-    """Create the login. Returns the same as `logins.register`."""
+    """Create the login, or let the one they have open this church too.
+
+    Returns the same as `logins.register`.
+    """
     logins.lock_church(db, tenant_id)
     row = next((r for r in _rows(db, tenant_id) if r["request_id"] == request_id), None)
     if row is None:
         raise NotFoundError("This sign-up is no longer waiting")
-    if row["has_login"]:
+    if row["is_member"]:
         raise RefusedError(
-            "This email already has a login. Ask them to sign in with it, or to tap Forgot "
+            "This email already has a login in your church. Ask them to sign in with it, or to tap Forgot "
             "Password. Then you can decline this sign-up."
         )
     new = NewLogin.model_construct(
@@ -280,12 +292,13 @@ def approve(
     saved, _ = logins.register(db, tenant_id, church, by, new, chosen_password=row["password"])
     if saved["status"] != "created" or not email.has_mail_server():
         return saved, None
-    return {**saved, "emailed": True}, lambda: _tell_approved(row["username"], church)
+    return {**saved, "emailed": True}, lambda: _tell_approved(
+        row["username"], church, row["has_login"])
 
 
-def _tell_approved(address: str, church: str) -> None:
+def _tell_approved(address: str, church: str, had_login: bool) -> None:
     try:
-        email.send_approved_email(address, church)
+        email.send_approved_email(address, church, had_login)
     except (OSError, ValueError):
         logger.exception("Could not send the approval email. Check the SMTP settings")
 
@@ -305,7 +318,11 @@ def _rows(db: Session, tenant_id: str) -> list[dict[str, Any]]:
                    r.password, r.emailconfirmed AS email_confirmed,
                    COALESCE(r.lastupdateddate, r.createddate) AS asked_on,
                    EXISTS (SELECT 1 FROM public.userapp u WHERE lower(u.username) = r.username)
-                       AS has_login
+                       AS has_login,
+                   EXISTS (SELECT 1 FROM public.userapp u
+                           JOIN public.user_tenants ut ON ut.userid = u.userid
+                           WHERE lower(u.username) = r.username AND ut.tenantid = r.tenantid)
+                       AS is_member
             FROM public.userapp_request r
             WHERE r.tenantid = CAST(:tenant_id AS uuid) AND r.password IS NOT NULL
             ORDER BY asked_on DESC, r.requestid DESC

@@ -46,11 +46,12 @@ def register(
     about, or "waiting" after the admin chose to decide later.
 
     `chosen_password` is the hash of the password of someone who registered themselves
-    (see `app/services/signups.py`). They said that they are 18 or over.
+    (see `app/services/signups.py`). They said that they are 18 or over. If they have a
+    login at another church, that login and its own password open this church too.
     """
     lock_church(db, tenant_id)
-    _refuse_existing(db, new.username)
     if not chosen_password:
+        _refuse_existing(db, new.username)
         _refuse_without_password(new.username, new.password)
     typed = f"{new.firstname} {new.lastname}"
     matches = duplicates.matches_for_new(
@@ -67,7 +68,7 @@ def register(
         known = next((m for m in matches if m["party_id"] and m["party_id"] == new.same_as), None)
         if known is None:
             raise RefusedError("This person has just been changed. Please check again.")
-        user = _create(db, tenant_id, by, new.username, new.password, new.firstname, new.lastname)
+        user = _login_for(db, tenant_id, by, new, chosen_password)
         user_id, party_id = str(user.userid), known["party_id"]
         duplicates.connect_login(db, tenant_id, party_id, user_id, new.mobile, by)
         name = typed if new.use_new_name else known["name"]
@@ -78,18 +79,16 @@ def register(
         unseen = [m for m in matches if (m["party_id"], m["user_id"]) not in seen]
         if unseen and (new.decision is None or any(m["strength"] != FAMILY for m in unseen)):
             return {"status": "match", "matches": matches}, None
-        user = _create(db, tenant_id, by, new.username, new.password, new.firstname, new.lastname)
+        user = _login_for(db, tenant_id, by, new, chosen_password)
         party_id = _new_person(
             db, tenant_id, str(user.userid), new.mobile, matches, by,
             entered_by=str(user.userid) if chosen_password else by,
         )
         if chosen_password and party_id:
+            # A login from another church may have another spelling, which stays there.
+            _use_name(db, tenant_id, party_id, str(user.userid), typed, by)
             directory._set_under_18(db, party_id, False, by=by)
             duplicates.ask_new_member_to_confirm(db, party_id, by)
-
-    if chosen_password:
-        user.password = chosen_password
-        db.flush()
 
     db.execute(
         text(
@@ -147,6 +146,26 @@ def _refuse_without_password(username: str, password: str | None) -> None:
         raise RefusedError(
             "Please enter an email address, because the member gets a link to choose a password."
         ) from exc
+
+
+def _login_for(db: Session, tenant_id: str, by: str, new: NewLogin, chosen_password: str | None):
+    """A new login, or the one that somebody who registered has from another church."""
+    repo = AuthService(db).repo
+    known = repo.get_by_username(new.username) if chosen_password else None
+    if known is None:
+        user = _create(db, tenant_id, by, new.username, new.password, new.firstname, new.lastname)
+        if chosen_password:
+            user.password = chosen_password
+            db.flush()
+        return user
+    if not known.is_active:
+        raise RefusedError(
+            "This person's login is deactivated at another church. That church has to "
+            "reactivate it first."
+        )
+    # The password they typed when they registered is not used. Anyone can type one.
+    repo.add_to_church(known, tenant_id, by)
+    return known
 
 
 def _create(

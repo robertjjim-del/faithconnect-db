@@ -5,10 +5,13 @@ Created on Wed May 20 21:55:17 2026
 @author: jsharon
 """
 
+from uuid import UUID
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.deps import require_member
 from app.core.logger import get_logger
 from app.core.rate_limit import (
     login_by_address,
@@ -49,6 +52,12 @@ class LoginRequest(BaseModel):
 
     username: str = Field(..., min_length=3, max_length=255)
     password: str = Field(..., min_length=1, max_length=128)
+
+
+class SwitchChurchRequest(BaseModel):
+    """One of the `churches` in the response of POST /login."""
+
+    tenant_id: UUID
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -123,6 +132,24 @@ def login(
 
     login_by_address.take_back(address)
     login_by_user.clear(username)
+    return result
+
+
+@router.post("/switch-church")
+def switch_church(
+    new: SwitchChurchRequest,
+    member: dict = Depends(require_member),
+    db: Session = Depends(get_db),
+):
+    """Open another church of the signed-in user. Returns the same as POST /login."""
+    result = AuthService(db).switch_church(
+        member["user_id"], str(new.tenant_id), member["expires"]
+    )
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your login does not belong to that church.",
+        )
     return result
 
 

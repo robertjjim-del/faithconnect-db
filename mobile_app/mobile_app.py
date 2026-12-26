@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import flet as ft
 import httpx
 
+from church_choice import ChurchChoice
 from church_screens import ChurchScreens
 from directory_screens import DirectoryScreens
 from duplicate_screens import DuplicateScreens
@@ -410,6 +411,13 @@ def main(page: ft.Page):
     duplicates = DuplicateScreens(page, call_api, in_background, show_screen, show_home)
     signups = SignupScreens(page, call_api, in_background, show_screen, show_home)
 
+    def open_church(data: dict):
+        """Open the home screen of the chosen church, with nothing left from another one."""
+        forget()
+        start_session(data)
+
+    choice = ChurchChoice(page, call_api, in_background, show_screen, on_chosen=open_church)
+
     def leave_join():
         show_login()
         # Take the code out of the address bar.
@@ -430,6 +438,7 @@ def main(page: ft.Page):
         "requests": show_requests, "checks": serving.show_checks, "roles": serving.show_roles,
         "duplicates": duplicates.show_list, "church": church.show_details,
         "family": show_my_family, "listing": show_my_listing,
+        "change_church": lambda _e: choice.show(on_back=show_home),
         "logout": lambda _e: handle_logout(_e),
     }
     open_screen = {key: in_background(show) for key, show in menu_screens.items()}
@@ -439,15 +448,19 @@ def main(page: ft.Page):
         on_find=lambda name: show_directory(name=name), show_home=show_home,
     )
 
-    def handle_logout(_e):
+    def forget():
+        """Clear everything that belongs to the login and its church."""
         session["token"] = None
         session["username"] = None
         session["role"] = "member"
         session["is_admin"] = False
         members.clear()
         for screens in (home, menu, directory, picker, rota, my_rota, church, serving, duplicates,
-                        signups):
+                        signups, choice):
             screens.clear()
+
+    def handle_logout(_e):
+        forget()
         login_password.value = ""
         show_login()
 
@@ -466,14 +479,26 @@ def main(page: ft.Page):
             pass
         return False
 
-    def start_session(data: dict, client: httpx.Client):
-        """Open the home screen from the response of /login or /reset-password."""
+    def signed_in(data: dict):
+        """Go on from the response of /login or /reset-password."""
+        choice.churches = data.get("churches") or []
+        if choice.is_needed:
+            session["token"] = data["token"]
+            choice.show()
+        else:
+            start_session(data)
+
+    def start_session(data: dict):
+        """Open the home screen of the church in `data`."""
         token = data.get("access_token") or data.get("token")
         is_admin = extract_is_admin(data)
         if not is_admin and token:
-            is_admin = fetch_current_user_admin_status(client, token)
+            with api_client() as client:
+                is_admin = fetch_current_user_admin_status(client, token)
 
         session["token"] = token
+        choice.churches, choice.now = data.get("churches") or [], data.get("tenant_id")
+        menu.has_churches = choice.is_needed
         session["username"] = (data.get("user") or {}).get("username") or ""
         session["is_admin"] = is_admin
         session["role"] = "admin" if is_admin else "member"
@@ -503,7 +528,7 @@ def main(page: ft.Page):
 
                 if resp.is_success:
                     login_password.value = ""
-                    start_session(resp.json(), client)
+                    signed_in(resp.json())
                 else:
                     set_status(error_message(resp), ft.Colors.RED_700)
         except httpx.HTTPError as exc:
@@ -563,7 +588,7 @@ def main(page: ft.Page):
                 )
                 if resp.is_success:
                     reset_password_new.value = reset_password_confirm.value = ""
-                    start_session(resp.json(), client)
+                    signed_in(resp.json())
                     # Take the used link out of the address bar.
                     page.run_task(page.push_route, "/")
                 elif resp.status_code in (400, 422):
@@ -673,6 +698,7 @@ def main(page: ft.Page):
             reset_view,
             home.view,
             menu.more_view,
+            choice.view,
             members.list_view,
             members.details_view,
             *directory.views,

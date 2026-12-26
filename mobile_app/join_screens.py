@@ -216,10 +216,11 @@ class JoinScreens:
         answer = self.call_api("POST", f"/join/{self.code}/confirm",
                                {"ticket": self.ticket, "number": number})
         if answer:
-            self._show_done(True)
+            self._show_done(True, answer["has_login"])
 
     # --- Afterwards ---
-    def _show_done(self, email_confirmed: bool):
+    def _show_done(self, email_confirmed: bool, has_login: bool = False):
+        """`has_login` is known only once the email is confirmed."""
         first, email = self.first.value.strip(), self.email.value.strip()
         self.password.value = self.ticket = ""
         self._page(
@@ -233,12 +234,14 @@ class JoinScreens:
             card(
                 ft.Text("What happens next", size=16, weight=ft.FontWeight.W_500, color=INK),
                 self._words("1. Your church admin approves you."),
-                self._words(f"2. You sign in with {email} and the password you chose."),
+                self._words(f"2. You sign in with {email} and the password " + (
+                    "of the FaithConnect login you already have." if has_login else
+                    "you chose.")),
                 self._words("3. You check your details and choose what other members can see."),
             ),
             *([] if email_confirmed else [note(
-                "If you registered with this email before, use the password you chose the first "
-                "time.")]),
+                "If you used this email in FaithConnect before, at any church, use the password "
+                "you have already.")]),
             note("Until then, you can't see anything about other members."),
             self._sign_in_row("Already approved?"),
         )

@@ -1,9 +1,11 @@
 """Registering with a church's QR code, and approving who did."""
 
 import re
+from datetime import timedelta
 
 import pytest
 from email_validator import EmailUndeliverableError
+from jose import jwt
 from sqlalchemy import text
 
 from app.core.security import create_token
@@ -148,11 +150,96 @@ def test_nobody_replaces_a_sign_up_without_confirming_the_email(church, db, join
 def test_an_email_with_a_login_is_told_only_to_the_admin(church, join):  # noqa: F811
     assert join(email="joseph@x.org") == WAITING
     [row] = waiting(church)
-    assert row["has_login"]
+    assert row["is_member"]
     assert "already has a login" in approve(church, row, expect=409)
     church.admin("DELETE", f"/admin/login-requests/{row['request_id']}")
     assert waiting(church) == []
     assert login(church.admin.client, "joseph@x.org").status_code == 200
+
+
+def second_church_code(db, client):  # noqa: F811
+    """Turn on the code of Hope, and return it with a way to act as its admin."""
+    hope = add_second_church(db)
+    headers = {"Authorization": f"Bearer {login(client, 'admin2@x.org').json()['token']}"}
+
+    def admin(method, path, body=None, expect=200):
+        response = client.request(method, path, json=body, headers=headers)
+        assert response.status_code == expect, response.text
+        return response.json()
+
+    return hope, admin("PUT", "/admin/join-code", {"is_open": True})["code"], admin
+
+
+def test_a_login_from_another_church_opens_both(church, db):  # noqa: F811
+    client = church.admin.client
+    hope, code, admin = second_church_code(db, client)
+    new = {**NEW, "firstname": "Joe", "email": "joseph@x.org", "password": "typed-by-anyone"}
+    assert client.post(f"/join/{code}", json=new).json() == WAITING
+    [row] = admin("GET", "/admin/sign-ups")
+    assert (row["has_login"], row["is_member"], row["matches"]) == (True, False, [])
+    path = f"/admin/sign-ups/{row['request_id']}/approve"
+    before = one(db, "SELECT password FROM userapp WHERE username = 'joseph@x.org'")
+
+    db.execute(text("UPDATE userapp SET status = 'inactive' WHERE username = 'joseph@x.org'"))
+    db.commit()
+    assert "deactivated at another church" in admin("POST", path, {}, 409)["detail"]
+    db.execute(text("UPDATE userapp SET status = 'active' WHERE username = 'joseph@x.org'"))
+    db.commit()
+    assert admin("POST", path, {}, 201)["user"]["userid"] == str(church.joseph.id)
+    assert admin("GET", "/admin/sign-ups") == []
+
+    # The password and the name at the first church stay as they were.
+    assert one(db, "SELECT password FROM userapp WHERE username = 'joseph@x.org'") == before
+    assert login(client, "joseph@x.org", "typed-by-anyone").status_code == 401
+    session = login(client, "joseph@x.org").json()
+    assert session["user"]["firstname"] == "Joseph"
+    assert [c["tenant_name"] for c in session["churches"]] == ["Grace", "Hope"]
+
+    def me(token):
+        return client.get("/directory/me", headers={"Authorization": f"Bearer {token}"}).json()
+
+    def switch(token, tenant_id):
+        return client.post("/switch-church", json={"tenant_id": tenant_id},
+                           headers={"Authorization": f"Bearer {token}"})
+
+    there = switch(session["token"], hope).json()
+    assert (there["tenant_name"], there["role"]) == ("Hope", "member")
+    assert (me(there["token"])["name"], me(there["token"])["needs_confirming"]) == (
+        "Joe Trial", True)
+    grace = next(c["tenant_id"] for c in session["churches"] if c["tenant_name"] == "Grace")
+    back = switch(there["token"], grace).json()
+    assert back["tenant_name"] == "Grace"
+    assert me(back["token"])["name"] == "Joseph Fernandes"
+
+    # Nobody opens a church they do not belong to.
+    grace_only = login(client, "admin@x.org").json()
+    assert len(grace_only["churches"]) == 1
+    assert switch(grace_only["token"], hope).status_code == 403
+
+
+def test_changing_church_does_not_make_a_session_longer(church):  # noqa: F811
+    token = church.admin.headers["Authorization"].split()[1]
+    old = jwt.get_unverified_claims(token)
+    short = create_token({k: old[k] for k in ("sub", "tid")}, timedelta(minutes=5))
+    new = church.admin.client.post("/switch-church", json={"tenant_id": old["tid"]},
+                                   headers={"Authorization": f"Bearer {short}"}).json()["token"]
+    ends = [jwt.get_unverified_claims(t)["exp"] for t in (short, new)]
+    assert abs(ends[0] - ends[1]) <= 1
+
+
+def test_someone_from_another_church_gets_a_code(church, db, mail):  # noqa: F811
+    client = church.admin.client
+    _, code, admin = second_church_code(db, client)
+    new = {**NEW, "email": "joseph@x.org"}
+    answer = client.post(f"/join/{code}", json=new).json()
+    assert set(answer) == {"status", "ticket"}
+    assert "already have a FaithConnect login" in mail.sent[-1].get_content()
+    body = {"ticket": answer["ticket"], "number": number_in(mail.sent[-1])}
+    assert client.post(f"/join/{code}/confirm", json=body).json() == {
+        "status": "waiting", "email_confirmed": True, "has_login": True}
+    [row] = admin("GET", "/admin/sign-ups")
+    admin("POST", f"/admin/sign-ups/{row['request_id']}/approve", {}, 201)
+    assert "password you already have" in mail.sent[-1].get_content().replace("\n", " ")
 
 
 def test_the_admin_decides_whether_it_is_the_same_person(church, db, join):  # noqa: F811
@@ -223,7 +310,7 @@ def test_the_email_has_to_be_confirmed(church, db, join, mail):  # noqa: F811
         "/directory", headers={"Authorization": f"Bearer {answer['ticket']}"}).status_code == 401
 
     done = join(200, "/confirm", {"ticket": answer["ticket"], "number": number})
-    assert done == {"status": "waiting", "email_confirmed": True}
+    assert done == {"status": "waiting", "email_confirmed": True, "has_login": False}
     [row] = waiting(church)
     assert row["email_confirmed"]
     assert approve(church, row)["emailed"]

@@ -268,12 +268,14 @@ class SignupScreens:
 
     def _line(self, row: dict) -> ft.Control:
         name = f"{row['firstname']} {row['lastname']}"
-        if row["has_login"]:
+        if row["is_member"]:
             label = tag("Has a login already", AMBER, "#FBE9CF")
         elif has_similar_name(row):
             label = tag("May be in your church already", AMBER, "#FBE9CF")
         elif row["matches"]:
             label = tag("Same mobile or email as someone", AMBER, "#FBE9CF")
+        elif row["has_login"]:
+            label = tag("Has a login at another church", DARK_BLUE, PALE_BLUE)
         else:
             label = tag("New person", GREEN, PALE_GREEN)
         return ft.Container(
@@ -325,8 +327,12 @@ class SignupScreens:
             controls.append(warning(
                 "Nobody has checked that this email is theirs. Please ask the person before you "
                 "approve them."))
-        if row["has_login"]:
-            controls.append(self._box("This email already has a login", (
+        if row["has_login"] and not row["is_member"]:
+            controls.append(note(
+                "They already have a FaithConnect login at another church. If you approve them, "
+                "it opens your church too, with the password they have now."))
+        if row["is_member"]:
+            controls.append(self._box("This email already has a login in your church", (
                 "Ask them to sign in with it, or to tap Forgot Password. Then you can decline "
                 "this sign-up.")))
         elif match:
