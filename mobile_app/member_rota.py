@@ -1,9 +1,9 @@
 """The screens about services for every member: the calendar and who is serving.
 
-Their own jobs, in My rota, are in `my_rota.py`.
+Their own jobs, in My rota, and those of their family, in Family rota, are in `my_rota.py`.
 
-`mobile_app.py` creates one `MemberRota` and opens it with `show_services` or
-`show_my_rota`. A member can say that they can't do a job, and offer to do one that
+`mobile_app.py` creates one `MemberRota` and opens it with `show_services`,
+`show_my_rota` or `show_family_rota`. A member can say that they can't do a job, and offer to do one that
 nobody does. The backend decides who may do what.
 """
 
@@ -11,7 +11,7 @@ import flet as ft
 
 from directory_screens import heading, note
 from member_screens import AMBER, LINE, MUTED
-from my_rota import MyRota
+from my_rota import FamilyRota, MyRota
 from service_calendar import ServiceCalendar
 from service_parts import (
     DARK_BLUE, PAGE_PADDING, WIDE, NoteForm, buttons, job_row, line_button, long_date, main_button, message,
@@ -23,7 +23,8 @@ SUGGESTED = 5
 
 
 class MemberRota:
-    def __init__(self, page: ft.Page, call_api, in_background, show_screen, show_home):
+    def __init__(self, page: ft.Page, call_api, in_background, show_screen, show_home,
+                 show_family):
         self.page = page
         self.call_api = call_api
         self.in_background = in_background
@@ -37,13 +38,15 @@ class MemberRota:
         )
         self.my_rota = MyRota(
             page, call_api, in_background, show_services=in_background(self.show_services))
+        self.family_rota = FamilyRota(page, call_api, in_background, show_family=show_family)
         self.services_view, self.date_view = (
             ft.ListView(expand=True, padding=16, spacing=16, visible=False) for _ in range(2)
         )
         self.form = ft.Column(
             spacing=18, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, visible=False
         )
-        self.views = [self.services_view, self.date_view, self.my_rota.view, self.form]
+        self.views = [self.services_view, self.date_view, self.my_rota.view,
+                      self.family_rota.view, self.form]
         self.was_wide = False
 
     def clear(self):
@@ -52,12 +55,14 @@ class MemberRota:
             view.controls = []
         self.calendar.clear()
         self.my_rota.clear()
+        self.family_rota.clear()
 
     def resized(self, _e=None):
         self._fit_form()
         if self.services_view.visible and self.was_wide != self.calendar.is_wide:
             self.in_background(self.show_services)()
         self.my_rota.resized()
+        self.family_rota.resized()
 
     def _fit_form(self):
         self.form.width = 560 if (self.page.width or 0) >= WIDE else None
@@ -238,3 +243,8 @@ class MemberRota:
     def show_my_rota(self, _e=None):
         if self.my_rota.refresh():
             self.show_screen(self.my_rota.view, "My rota", on_back=self.show_home, scroll=False)
+
+    def show_family_rota(self, _e=None):
+        if self.family_rota.refresh():
+            self.show_screen(
+                self.family_rota.view, "Family rota", on_back=self.show_home, scroll=False)

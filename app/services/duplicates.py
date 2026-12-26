@@ -139,7 +139,7 @@ def _view(person: Person, links: list[dict[str, Any]], names: dict[int, str]) ->
         "name": person.identity.name,
         "username": person.username,
         "is_waiting": person.is_waiting,
-        "relationship": place and place[1],
+        "relationship": place and (place[1].relationship_name or place[1].relationship),
         "family_of": place and names.get(place[0]),
     }
 
@@ -433,7 +433,8 @@ def _family_lines(db: Session, tenant_id: str, party_id: int) -> list[str]:
         if not is_child_end and link["parent_party"] != party_id:
             continue
         other = link["parent_party"] if is_child_end else link["child_party"]
-        what = {
+        what = (link["relationname"] or directory.RELATIVES[link["kind"]].capitalize()
+                if is_child_end else "Relative") if link["kind"] in directory.RELATIVES else {
             ("Wife Of", True): "Wife", ("Wife Of", False): "Husband",
             ("Child Of", True): "Child", ("Child Of", False): "Parent",
         }[link["kind"], is_child_end]
@@ -550,7 +551,7 @@ def _refuse_if_impossible(
     links = directory._links(db, tenant_id)
     if any({link["parent_party"], link["child_party"]} == {keep, drop} for link in links):
         raise RefusedError(
-            "These two are in one family, as husband and wife or as parent and child, so they "
+            "These two are in one family, such as husband and wife or parent and child, so they "
             "can't be the same person. If the family is wrong, correct it first."
         )
     ages = {before[side]["is_under_18"] for side in ("a", "b")}
@@ -643,10 +644,13 @@ def _check_family(db: Session, tenant_id: str, party_id: int) -> None:
         found = sorted(directory._person(db, tenant_id, i)["partyname"] for i in ids)
         return " and ".join(found)
 
+    _check_relatives(party_id, links, names)
     spouses, parents, children = set(), set(), set()
     for link in links:
         is_child_end = link["child_party"] == party_id
-        if not is_child_end and link["parent_party"] != party_id:
+        if link["kind"] in directory.RELATIVES or (
+            not is_child_end and link["parent_party"] != party_id
+        ):
             continue
         other = link["parent_party"] if is_child_end else link["child_party"]
         (spouses if link["kind"] == "Wife Of" else parents if is_child_end else children).add(other)
@@ -666,11 +670,44 @@ def _check_family(db: Session, tenant_id: str, party_id: int) -> None:
             f"{names(both)} would be in this family twice, in two different ways. Please correct "
             "the family first."
         )
-    if directory._person(db, tenant_id, party_id)["isunder18"] and (spouses or children):
+    has_relatives = any(
+        link["kind"] in directory.RELATIVES
+        and party_id in (link["parent_party"], link["child_party"]) for link in links
+    )
+    if directory._person(db, tenant_id, party_id)["isunder18"] and (
+        spouses or children or has_relatives
+    ):
         raise RefusedError(
             "One of these is under 18, and the other has a family of their own, so they can't be "
             "the same person."
         )
+
+
+def _check_relatives(party_id: int, links: list[dict[str, Any]], names) -> None:
+    """Refuse a merge that gives a family two fathers, or one person in two ways."""
+    # For each family, its members with how they are related.
+    families: dict[int, dict[int, set[str]]] = {}
+    for link in links:
+        owner, member, kind = link["parent_party"], link["child_party"], link["kind"]
+        families.setdefault(owner, {}).setdefault(member, set()).add(kind)
+        if kind == "Wife Of":
+            families.setdefault(member, {}).setdefault(owner, set()).add(kind)
+    for owner, family in families.items():
+        if owner != party_id and party_id not in family:
+            continue
+        for member, kinds in family.items():
+            if len(kinds) > 1 and kinds & set(directory.RELATIVES):
+                raise RefusedError(
+                    f"{names({member})} would be in the family of {names({owner})} twice, in two "
+                    "different ways. Please correct the family first."
+                )
+        for kind, relationship in directory.RELATIVES.items():
+            same = {member for member, kinds in family.items() if kind in kinds}
+            if relationship in directory.ONLY_ONE and len(same) > 1:
+                raise RefusedError(
+                    f"This would give one person two {relationship}s: {names(same)}. If those "
+                    "are the same person, please merge them first."
+                )
 
 
 def _share_children(db: Session, tenant_id: str, party_id: int, by: str) -> None:

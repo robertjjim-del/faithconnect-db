@@ -595,3 +595,104 @@ def test_an_admin_finds_the_family_of_someone_without_a_login(church, db):
     other.sign_in("admin2@x.org")
     other("GET", f"/admin/family/{path.split('/')[-1]}/login", expect=404)
     other("POST", f"/admin/family-requests/{path.split('/')[-1]}/decline", expect=404)
+
+
+THOMAS = {
+    "relationship": "father", "first_name": "Thomas", "last_name": "Fernandes",
+    "mobile": "07700 900133", "show_mobile": True, **AGREED,
+}
+
+
+def test_a_member_adds_a_father_and_other_relatives(church, db):
+    aunt = {**THOMAS, "relationship": "other", "relationship_name": "Aunt", "first_name": "Rosa",
+            "mobile": "07700 900134"}
+    church.ask(church.joseph, THOMAS)
+    church.ask(church.joseph, aunt)
+    request = church.requests()["Rosa"]
+    assert (request["relationship"], request["relationship_name"], request["family_of"]) == (
+        "other", "Aunt", "Joseph Fernandes")
+    assert church.grace.names() == []
+    church.approve("Thomas")
+    church.approve("Rosa")
+    church.joseph.list_me()
+    members = church.joseph("GET", "/directory/my-family")["members"]
+    assert [(m["relationship"], m["relationship_name"], m["is_waiting"]) for m in members] == [
+        ("father", None, False), ("other", "Aunt", False)]
+    # They are listed as themselves, and not on the page of Joseph's family.
+    assert sorted(church.grace.names()) == [
+        "Joseph Fernandes", "Rosa Fernandes", "Thomas Fernandes"]
+    page = church.page()
+    assert ([a["name"] for a in page["adults"]], page["children"]) == (["Joseph Fernandes"], [])
+    # An admin finds the family through the member who added them.
+    found = church.admin("GET", f"/admin/family/{church.family(church.joseph)['Rosa']['party_id']}/login")
+    assert found["user_id"] == church.joseph.id
+
+
+def test_what_relatives_may_be_added(church):
+    assert "under 18" in church.ask(church.joseph, {**THOMAS, "is_under_18": True}, 409)
+    assert "how they are related" in church.ask(
+        church.joseph, {**THOMAS, "relationship": "other", "relationship_name": " "}, 409)
+    church.ask(church.joseph, THOMAS)
+    assert "already a father" in church.ask(church.joseph, THOMAS, 409)
+    for name in ("Paul", "Peter"):
+        church.ask(church.joseph, {**THOMAS, "relationship": "brother", "first_name": name})
+    # A father does not stand in the way of a wife, or become a parent of the children.
+    church.add(church.joseph, ANITA)
+    church.add(church.joseph, MARIA)
+    assert list(church.family(church.joseph)) == ["Anita", "Maria", "Thomas", "Paul", "Peter"]
+
+
+def test_a_relative_with_a_login(church):
+    sister = {"relationship": "sister", "user_id": church.grace.id}
+    church.add(church.joseph, sister)
+    assert "already in this family" in church.add(church.joseph, sister, 409)
+    assert "already in this family" in church.add(
+        church.joseph, {**sister, "relationship": "wife"}, 409)
+    assert "adult" in church.add(
+        church.admin, {"relationship": "child", "user_id": church.grace.id, "is_under_18": True}, 409)
+    # It goes one way: Grace has not added Joseph.
+    assert church.grace("GET", "/directory/my-family")["members"] == []
+
+    church.ask(church.joseph, THOMAS)
+    church.approve("Thomas", login=church.admin)
+    linked = church.family(church.joseph)["Ada"]
+    assert (linked["relationship"], linked["user_id"]) == ("father", church.admin.id)
+
+
+def test_a_child_is_never_added_as_a_relative(church):
+    church.add(church.joseph, {"relationship": "child", "user_id": church.grace.id, "is_under_18": True})
+    assert "under 18" in church.add(
+        church.admin, {"relationship": "sister", "user_id": church.grace.id}, 409)
+
+
+def merge(church, first, second, expect=None):
+    pair = {"a": {"party_id": first}, "b": {"party_id": second}}
+    version = church.admin("POST", "/admin/duplicates/compare", pair)["version"]
+    return church.admin("POST", "/admin/duplicates/merge", {**pair, "version": version}, expect)
+
+
+def test_a_mother_of_two_members(church, db):
+    """Two records of her are merged, and she stays while one of them has her."""
+    mother = {**THOMAS, "relationship": "mother", "first_name": "Rosa"}
+    church.add(church.joseph, mother)
+    church.add(church.grace, mother)
+    first, second = (church.family(who)["Rosa"]["party_id"] for who in (church.joseph, church.grace))
+    merge(church, first, second)
+    assert church.family(church.grace)["Rosa"]["party_id"] == first
+    church.admin("DELETE", f"/admin/members/{church.joseph.id}/family/{first}")
+    assert church.family(church.joseph) == {}
+    assert list(church.family(church.grace)) == ["Rosa"]
+    church.admin("DELETE", f"/admin/members/{church.grace.id}/family/{first}")
+    assert db.execute(text("SELECT count(*) FROM party WHERE partyname LIKE 'Rosa%'")).scalar() == 0
+
+
+def test_a_merge_keeps_a_family_possible(church):
+    church.joseph.list_me()
+    church.add(church.joseph, {**THOMAS, "is_listed": False})
+    church.add(church.joseph, {**THOMAS, "relationship": "brother", "first_name": "Tom",
+                               "is_listed": False})
+    family = church.family(church.joseph)
+    assert "in one family" in merge(church, family["Thomas"]["party_id"],
+                                    church.joseph("GET", "/directory")[0]["party_id"], 409)
+    assert "two different ways" in merge(
+        church, family["Thomas"]["party_id"], family["Tom"]["party_id"], 409)

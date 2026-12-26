@@ -26,7 +26,8 @@ LOOKUPS = """
 INSERT INTO ref_status VALUES (1, 'Active'), (3, 'Pending');
 INSERT INTO ref_role VALUES (1, 'Pastor'), (26, 'Platform Admin'), (27, 'Member');
 INSERT INTO ref_partytype VALUES (1, 'Church'), (14, 'Individual');
-INSERT INTO ref_relationshiptype VALUES (3, 'Branch Of'), (19, 'Wife Of'), (20, 'Child Of');
+INSERT INTO ref_relationshiptype VALUES (3, 'Branch Of'), (19, 'Wife Of'), (20, 'Child Of'),
+    (21, 'Father Of'), (22, 'Mother Of'), (23, 'Brother Of'), (24, 'Sister Of'), (25, 'Relative Of');
 INSERT INTO partycontacttype VALUES (1, 'Email'), (3, 'Mobile');
 INSERT INTO country_lookup VALUES ('UK', 'United Kingdom');
 INSERT INTO state_lookup VALUES ('LND', 'London', 'UK');

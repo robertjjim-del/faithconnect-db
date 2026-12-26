@@ -8,7 +8,7 @@
 
 Someone under 18 can do a job only if it is open to them (`openunder18`), and a
 parent accepts or declines each date (`isaccepted`). An adult is not asked, but can
-decline. For an adult without a login, a husband, wife or parent can do that. A
+decline. For an adult without a login, a member who has them in their family can. A
 declined job is not filled. An admin then chooses someone else, or takes the person
 off, which ends it. Members' offers to help are in `volunteering.py`.
 
@@ -28,7 +28,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.schemas.rota import Answer, JobChange, NewService, RotaPerson, ServiceChange, ServiceTime
-from app.services.directory import _adults_without_login, _own_young_children, _party_of_user
+from app.services.directory import _adults_in_family, _own_young_children, _party_of_user
 from app.services.errors import NotFoundError, RefusedError
 from app.services.people import chosen_person, church_party_for_change
 
@@ -424,25 +424,29 @@ def remove_person(
 def my_rota(
     db: Session, tenant_id: str, user_id: str, since: date | None = None
 ) -> list[dict[str, Any]]:
-    """When the member serves, and the family they answer for, from today or `since` on.
+    """When the member and their family serve, from today or `since` on.
 
-    The family is their children under 18, and a husband, wife or grown-up children
-    without a login.
+    The family is everyone in "My family" who is approved. The member answers for the
+    children under 18 and the adults without a login. An adult with a login answers for
+    themselves (`has_login`), so the member sees only what they are on the rota for, and
+    never that they declined.
 
     Each entry has the names of the others doing the same job. For someone else in the
     family, `relative` is their first name. `answer` is what a parent said, and is empty
     for an adult who did not decline. The member's own offers are in the list too. `offer` is "waiting"
     or "refused" if they are not on the rota, and "approved" if that put them on it.
-    `can_answer` is false for someone under 18, whose parent answers.
+    `can_answer` is false for someone under 18, whose parent answers, and for a relative
+    with a login.
     """
     me = _party_of_user(db, tenant_id, user_id)
     if me is None:
         return []
     since = since or date.today()
+    adults = _adults_in_family(db, tenant_id, me)
     family = {
-        p["partyid"]: p["name"] for find in (_own_young_children, _adults_without_login)
-        for p in find(db, tenant_id, me)
+        p["partyid"]: p["name"] for p in [*_own_young_children(db, tenant_id, me), *adults]
     }
+    with_login = {p["partyid"] for p in adults if p["has_login"]}
     is_under_18 = _is_under_18(db, me)
     rows = db.execute(
         text(
@@ -489,10 +493,16 @@ def my_rota(
             "service": service["name"], "start": service["start"], "end": service["end"],
             "with": [],
             "party_id": whose, "relative": family.get(whose), "answer": None, "note": None,
-            "offer": None, "can_answer": whose != me or not is_under_18,
+            "offer": None, "has_login": whose in with_login,
+            "can_answer": whose not in with_login and (whose != me or not is_under_18),
         })
 
+    declined = {
+        (row.job_id, row.day, row.partyid) for row in rows if row.isaccepted is False
+    }
     for row in rows:
+        if row.whose in with_login and (row.job_id, row.day, row.whose) in declined:
+            continue
         turn = entry(row, row.whose)
         if row.partyid == row.whose:
             turn["answer"] = _answer(row.isunder18, row.isaccepted)
@@ -525,7 +535,10 @@ def answer(
     if me is None:
         raise NotFoundError(NOT_YOURS)
     is_own = party_id == me and not _is_under_18(db, me)
-    adults = {p["partyid"]: p["name"] for p in _adults_without_login(db, tenant_id, me)}
+    adults = {
+        p["partyid"]: p["name"] for p in _adults_in_family(db, tenant_id, me)
+        if not p["has_login"]
+    }
     children = {p["partyid"]: p["name"] for p in _own_young_children(db, tenant_id, me)}
     if not is_own and party_id not in adults | children:
         raise NotFoundError(NOT_YOURS)

@@ -15,6 +15,7 @@ ITEMS = {
     "home": ("Home", ft.Icons.HOME_OUTLINED),
     "services": ("Services", ft.Icons.CALENDAR_MONTH_OUTLINED),
     "rota": ("My rota", ft.Icons.EVENT_AVAILABLE_OUTLINED),
+    "family_rota": ("Family rota", ft.Icons.GROUPS_OUTLINED),
     "directory": ("Church directory", ft.Icons.IMPORT_CONTACTS),
     "more": ("More", ft.Icons.MENU),
     "members": ("Members", ft.Icons.PEOPLE_OUTLINE),
@@ -28,7 +29,9 @@ ITEMS = {
     "listing": ("My directory listing", ft.Icons.LOCK_OUTLINE),
     "logout": ("Log out", ft.Icons.LOGOUT),
 }
-BAR = ("home", "services", "rota", "directory", "more")
+BAR = ("home", "services", "rota", "family_rota", "more")
+# At the top on a computer. On a phone the bar has no room for the directory.
+TOP = ("home", "services", "rota", "family_rota", "directory")
 FOR_ADMINS = ("members", "register", "requests", "checks", "roles", "duplicates", "church")
 ABOUT_YOU = ("family", "listing", "logout")
 
@@ -86,7 +89,7 @@ class Menu:
                 icon=ft.Icon(icon, color=DARK_BLUE if key == BAR[self._bar_index()] else MUTED,
                              badge=ft.Badge(label=str(count), bgcolor=AMBER,
                                             text_color=ft.Colors.WHITE) if count else None),
-                label="Directory" if key == "directory" else name,
+                label=name,
             )
 
         self.bar.destinations = [destination(key) for key in BAR]
@@ -144,7 +147,7 @@ class Menu:
                     ],
                     spacing=12,
                 ), padding=ft.Padding.only(left=8, right=8, top=20, bottom=16)),
-                *(item(key) for key in BAR if key != "more"),
+                *(item(key) for key in TOP),
                 *(control for name, keys in self._groups()
                   for control in (small(name), *(item(key) for key in keys))),
                 ft.Container(height=16),
@@ -172,5 +175,5 @@ class Menu:
             panel(ft.Text(name, size=15, color=MUTED, weight=ft.FontWeight.W_600),
                   ft.Column([item(key) for key in keys], spacing=0,
                             horizontal_alignment=ft.CrossAxisAlignment.STRETCH))
-            for name, keys in self._groups()
+            for name, keys in [("Your church", ("directory",)), *self._groups()]
         ]
