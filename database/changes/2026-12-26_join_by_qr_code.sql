@@ -1,6 +1,6 @@
 -- Register by QR code: each church's code, and what people entered when they used it.
 --
--- NOT YET APPLIED to the live database.
+-- Applied to the live database on 2026-12-26.
 -- Run it after 2026-12-26_decline_and_volunteer.sql, and before the app that needs it.
 -- To undo it, run 2026-12-26_join_by_qr_code_undo.sql.
 --

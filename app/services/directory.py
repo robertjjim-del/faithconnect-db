@@ -11,6 +11,8 @@ and every function here keeps to them:
 - Someone added by a member has the status Pending until an admin approves them.
   Until then only their family and the admins see them, and nothing changes for
   the rest of the family.
+- A father, mother, brother, sister or other relative is an adult. They are in the
+  family of the member who added them, and on nobody's family page.
 - A member asks an admin to change or remove someone approved. What they take off
   the directory is hidden at once. Anything new is shown only after approval.
 
@@ -21,7 +23,7 @@ In the functions that write, `by` is the signed-in user, for the audit columns.
 """
 
 from datetime import date
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -47,16 +49,38 @@ class DirectoryRefusedError(Exception):
     """The change is not allowed. The message is safe to show in the app."""
 
 
+ADULTS_ONLY = "Someone under 18 can only be added by their own parent."
 NOT_WAITING = "This person is no longer waiting for approval."
 
-# "Wife Of" and "Child Of" read from child_party to parent_party.
+# The links to a relative who is not a husband, wife or child, and what each is called.
+# They go one way: `parent_party` is the member whose family it is.
+RELATIVES = {
+    "Father Of": "father", "Mother Of": "mother", "Brother Of": "brother", "Sister Of": "sister",
+    "Relative Of": "other",
+}
+# How many of these someone can have. Any number of the others.
+ONLY_ONE = ("father", "mother")
+
+# All links read from child_party to parent_party, such as "Wife Of" and "Father Of".
+# `relationname` says what a "Relative Of" is, such as "Grandmother".
 LINKS_SQL = """
-    SELECT r.partyrelationshipid, t.relationshiptypename AS kind, r.parent_party, r.child_party
+    SELECT r.partyrelationshipid, t.relationshiptypename AS kind, r.parent_party, r.child_party,
+           r.relationname
     FROM public.partyrelationship r
     JOIN public.ref_relationshiptype t ON t.relationshiptypeid = r.relationshiptypeid
-    WHERE t.relationshiptypename IN ('Wife Of', 'Child Of')
+    WHERE t.relationshiptypename IN ('Wife Of', 'Child Of', 'Father Of', 'Mother Of',
+                                     'Brother Of', 'Sister Of', 'Relative Of')
       AND (r.validtodate IS NULL OR r.validtodate >= CURRENT_DATE)
 """
+
+
+class FamilyMember(NamedTuple):
+    """Someone in a family. `relationship_name` is only for the relationship "other"."""
+
+    party_id: int
+    relationship: str
+    relationship_name: str | None = None
+
 
 # People who may be shown. Someone who has a login is left out when the login is
 # not active, or no longer belongs to this church. `q` is what a member asked to
@@ -258,8 +282,7 @@ def admin_family(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
     user = _user(db, tenant_id, user_id)
     party_id = _party_of_user(db, tenant_id, user_id)
     members = [
-        _admin_view(db, tenant_id, member_id, relationship)
-        for member_id, relationship in _family_of(db, tenant_id, party_id)
+        _admin_view(db, tenant_id, member) for member in _family_of(db, tenant_id, party_id)
     ]
     in_family = {member["user_id"] for member in members} | {str(user_id)}
     return {
@@ -278,7 +301,7 @@ def add_family_member(
     user_id: str,
     new: NewFamilyMember | LinkedFamilyMember,
 ) -> dict[str, Any]:
-    """Add a husband, wife or child to the family of one login."""
+    """Add a husband, wife, child or other relative to the family of one login."""
     party_id = _party_for_user(db, tenant_id, user_id, by=admin_id)
     _add(db, tenant_id, party_id, new, by=admin_id)
     db.commit()
@@ -312,7 +335,8 @@ def remove_family_member(
 ) -> None:
     """Take someone out of a family.
 
-    Someone without a login is deleted, because nothing else would lead to them.
+    Someone without a login is deleted, unless they are in another family too, because
+    nothing else would lead to them.
     Someone with a login keeps it, and their own listing.
     """
     _person(db, tenant_id, party_id, lock=True)
@@ -324,22 +348,23 @@ def remove_family_member(
 # Family members added by a member, which an admin approves
 # ==============================================================================
 def my_family(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
-    """A member's own husband or wife and children.
+    """A member's own husband or wife, children and other relatives.
 
     Someone without a login comes with their details, because the family keeps
     these up to date for them. If a change is waiting, those are the new details.
     """
     party_id = _party_of_user(db, tenant_id, user_id)
     members = []
-    for member_id, relationship in _family_of(db, tenant_id, party_id):
-        view = _admin_view(db, tenant_id, member_id, relationship)
+    for member in _family_of(db, tenant_id, party_id):
+        view = _admin_view(db, tenant_id, member)
         if view["user_id"]:
             view = {
                 key: view[key]
-                for key in ("party_id", "relationship", "name", "is_under_18", "is_waiting", "request")
+                for key in ("party_id", "relationship", "relationship_name", "name",
+                            "is_under_18", "is_waiting", "request")
             } | {"has_login": True}
         else:
-            change = _change_of(db, member_id)
+            change = _change_of(db, member.party_id)
             view |= (change and change["details"]) or {}
             view["has_login"] = False
         members.append(view)
@@ -443,8 +468,8 @@ def family_requests(db: Session, tenant_id: str) -> dict[str, Any]:
         place = _place_in_family(links, row["partyid"], asked_by)
         if place is None:
             continue
-        owner_id, relationship = place
-        view = _admin_view(db, tenant_id, row["partyid"], relationship)
+        owner_id, member = place
+        view = _admin_view(db, tenant_id, member)
         change = _change_of(db, row["partyid"])
         if change:
             view["changed_at"] = change["changed_at"]
@@ -480,7 +505,7 @@ def approve(
         _approve_new(db, tenant_id, admin_id, party_id, approval)
     else:
         asked_by = _party_of_user(db, tenant_id, change["asked_by"])
-        if party_id not in dict(_family_of(db, tenant_id, asked_by)):
+        if not _is_in_family(db, tenant_id, asked_by, party_id):
             raise DirectoryRefusedError(
                 "This person is no longer in the family of the member who asked. "
                 "Please decline the request."
@@ -508,11 +533,12 @@ def _approve_new(
     place = _place_in_family(_links(db, tenant_id), party_id)
     if place is None:
         raise PersonNotFoundError
-    owner_id, relationship = place
+    owner_id, member = place
     under_18 = bool(_person(db, tenant_id, party_id)["isunder18"])
     _delete_waiting(db, party_id, by=admin_id)
     linked = LinkedFamilyMember(
-        relationship=relationship, user_id=approval.user_id, is_under_18=under_18
+        relationship=member.relationship, relationship_name=member.relationship_name,
+        user_id=approval.user_id, is_under_18=under_18,
     )
     _add(db, tenant_id, owner_id, linked, by=admin_id)
 
@@ -548,21 +574,23 @@ def _agreed_by_parent(details: FamilyMemberDetails) -> FamilyMemberDetails:
 def _check_own_family(db: Session, tenant_id: str, user_id: str, party_id: int) -> int:
     """Check that someone is in the member's own family. Returns the member's own person."""
     owner_id = _party_of_user(db, tenant_id, user_id)
-    if party_id not in dict(_family_of(db, tenant_id, owner_id)):
+    if not _is_in_family(db, tenant_id, owner_id, party_id):
         raise PersonNotFoundError
     return owner_id
 
 
 def _place_in_family(
     links: list[dict[str, Any]], party_id: int, asked_by: int | None = None
-) -> tuple[int, str] | None:
+) -> tuple[int, FamilyMember] | None:
     """Whose family someone is in, and as what. Prefers the family of `asked_by`."""
     places = []
     for link in links:
         if link["child_party"] == party_id:
-            places.append((link["parent_party"], "wife" if link["kind"] == "Wife Of" else "child"))
+            relationship = {"Wife Of": "wife", "Child Of": "child", **RELATIVES}[link["kind"]]
+            places.append((
+                link["parent_party"], FamilyMember(party_id, relationship, link["relationname"])))
         elif link["parent_party"] == party_id and link["kind"] == "Wife Of":
-            places.append((link["child_party"], "husband"))
+            places.append((link["child_party"], FamilyMember(party_id, "husband")))
     return next((p for p in places if p[0] == asked_by), places[0] if places else None)
 
 
@@ -655,7 +683,7 @@ def _families(
         if link["kind"] == "Wife Of":
             spouses[link["parent_party"]] = link["child_party"]
             spouses[link["child_party"]] = link["parent_party"]
-        else:
+        elif link["kind"] == "Child Of":
             children.setdefault(link["parent_party"], []).append(link["child_party"])
     return spouses, children
 
@@ -666,15 +694,32 @@ def _children_of(party_id: int | None, spouses: dict, children: dict) -> list[in
     return list(dict.fromkeys(both))
 
 
-def _family_of(db: Session, tenant_id: str, party_id: int | None) -> list[tuple[int, str]]:
-    """The husband or wife and the children of a person, each with their relationship."""
+def _family_of(db: Session, tenant_id: str, party_id: int | None) -> list[FamilyMember]:
+    """The husband or wife of a person, their children and then their other relatives."""
     spouses, children = _families(db, tenant_id)
-    family = [(child_id, "child") for child_id in _children_of(party_id, spouses, children)]
+    links = _links(db, tenant_id)
+    family = [
+        FamilyMember(child_id, "child") for child_id in _children_of(party_id, spouses, children)
+    ]
     spouse_id = spouses.get(party_id)
     if spouse_id is not None:
-        wives = {x["child_party"] for x in _links(db, tenant_id) if x["kind"] == "Wife Of"}
-        family.insert(0, (spouse_id, "wife" if spouse_id in wives else "husband"))
-    return family
+        wives = {x["child_party"] for x in links if x["kind"] == "Wife Of"}
+        family.insert(0, FamilyMember(spouse_id, "wife" if spouse_id in wives else "husband"))
+    return family + _relatives_of(party_id, links)
+
+
+def _relatives_of(party_id: int | None, links: list[dict[str, Any]]) -> list[FamilyMember]:
+    """The father, mother, brothers, sisters and others that someone added, in that order."""
+    order = list(RELATIVES)
+    found = [x for x in links if x["parent_party"] == party_id and x["kind"] in RELATIVES]
+    return [
+        FamilyMember(x["child_party"], RELATIVES[x["kind"]], x["relationname"])
+        for x in sorted(found, key=lambda x: order.index(x["kind"]))
+    ]
+
+
+def _is_in_family(db: Session, tenant_id: str, owner_id: int | None, party_id: int) -> bool:
+    return any(member.party_id == party_id for member in _family_of(db, tenant_id, owner_id))
 
 
 def _listed_children(party_id: int, people: dict, spouses: dict, children: dict) -> list[dict]:
@@ -703,13 +748,16 @@ def _own_young_children(db: Session, tenant_id: str, party_id: int) -> list[dict
     return [dict(row) for row in rows.mappings()]
 
 
-def _adults_without_login(db: Session, tenant_id: str, party_id: int) -> list[dict[str, Any]]:
-    """The approved husband or wife and grown-up children of this person who have no login."""
+def _adults_in_family(db: Session, tenant_id: str, party_id: int) -> list[dict[str, Any]]:
+    """The approved adults in the family of this person, and whether each has a login."""
     rows = db.execute(
         text(
             f"""
             SELECT p.partyid,
-                   split_part(COALESCE(NULLIF(trim(c.directoryname), ''), p.partyname), ' ', 1) AS name
+                   split_part(COALESCE(NULLIF(trim(c.directoryname), ''), p.partyname), ' ', 1) AS name,
+                   EXISTS (
+                       SELECT 1 FROM public.userpartymapping m WHERE m.partyid = p.partyid
+                   ) AS has_login
             FROM ({LINKS_SQL}) l
             JOIN public.party p ON p.partyid IN (l.parent_party, l.child_party)
             JOIN public.ref_status s ON s.statusid = p.operation_status AND s.status_desc = 'Active'
@@ -718,7 +766,6 @@ def _adults_without_login(db: Session, tenant_id: str, party_id: int) -> list[di
                      OR l.kind = 'Wife Of' AND l.child_party = :party_id)
               AND p.partyid <> :party_id AND p.isunder18 IS NOT TRUE
               AND p.tenantid = CAST(:tenant_id AS uuid)
-              AND NOT EXISTS (SELECT 1 FROM public.userpartymapping m WHERE m.partyid = p.partyid)
             ORDER BY l.partyrelationshipid
             """
         ),
@@ -798,7 +845,8 @@ def _address_text(address: dict[str, Any] | None) -> str | None:
     return f"{address['line']}, {address['city_name']} {address['postcode']}"
 
 
-def _admin_view(db: Session, tenant_id: str, party_id: int, relationship: str) -> dict[str, Any]:
+def _admin_view(db: Session, tenant_id: str, member: FamilyMember) -> dict[str, Any]:
+    party_id = member.party_id
     person = _person(db, tenant_id, party_id)
     login_id = _login_of(db, party_id)
     details = _details(db, party_id)
@@ -818,7 +866,8 @@ def _admin_view(db: Session, tenant_id: str, party_id: int, relationship: str) -
     view = {
         "party_id": party_id,
         "user_id": login_id,
-        "relationship": relationship,
+        "relationship": member.relationship,
+        "relationship_name": member.relationship_name,
         "name": name,
         "first_name": first,
         "last_name": last,
@@ -841,12 +890,16 @@ def family_login(db: Session, tenant_id: str, party_id: int) -> dict[str, str]:
     """The login through which an admin opens someone's family.
 
     It is their own or, for someone without a login, that of their husband,
-    wife or parent.
+    wife or parent, or of the member who added them as a relative.
     """
     _person(db, tenant_id, party_id)
     spouses, children = _families(db, tenant_id)
     parents = [parent for parent, kids in children.items() if party_id in kids]
-    for relative_id in (party_id, spouses.get(party_id), *parents):
+    added_by = [
+        x["parent_party"] for x in _links(db, tenant_id)
+        if x["child_party"] == party_id and x["kind"] in RELATIVES
+    ]
+    for relative_id in (party_id, spouses.get(party_id), *parents, *added_by):
         login_id = relative_id and _login_of(db, relative_id)
         if login_id:
             return {"user_id": login_id}
@@ -968,9 +1021,13 @@ def _add(
     """Add someone to the family of `party_id`. `waiting` is for a member's request."""
     spouses, children = _families(db, tenant_id)
     spouse_id = spouses.get(party_id)
+    links = _links(db, tenant_id)
     is_child = new.relationship == "child"
+    is_relative = new.relationship in RELATIVES.values()
     under_18 = is_child and new.is_under_18
-    if not is_child and spouse_id is not None:
+    if is_relative:
+        _check_relative(party_id, new, links)
+    elif not is_child and spouse_id is not None:
         raise DirectoryRefusedError("There is already a husband or wife in this family.")
     if _person(db, tenant_id, party_id)["isunder18"]:
         raise DirectoryRefusedError("This person is under 18. Add them to a parent's family instead.")
@@ -979,18 +1036,28 @@ def _add(
         other_id = _party_for_user(db, tenant_id, str(new.user_id), by=by)
         if other_id == party_id:
             raise DirectoryRefusedError("Choose another person's login.")
+        if is_relative and (
+            other_id == spouse_id or other_id in _children_of(party_id, spouses, children)
+        ) or any(member.party_id == other_id for member in _relatives_of(party_id, links)):
+            raise DirectoryRefusedError("This person is already in this family.")
+        if is_relative and _person(db, tenant_id, other_id)["isunder18"]:
+            raise DirectoryRefusedError(ADULTS_ONLY)
         has_parents = any(other_id in kids for kids in children.values())
         if is_child and (
             has_parents or party_id in children.get(other_id, []) or other_id == spouse_id
         ):
             raise DirectoryRefusedError("This person is already in a family, or in a request that is waiting.")
-        if not is_child and (
+        if not is_child and not is_relative and (
             other_id in spouses
             or other_id in children.get(party_id, [])
             or party_id in children.get(other_id, [])
         ):
             raise DirectoryRefusedError("This person is already in a family, or in a request that is waiting.")
-        if under_18 and (other_id in spouses or children.get(other_id)):
+        has_relatives = any(
+            x["kind"] in RELATIVES and other_id in (x["parent_party"], x["child_party"])
+            for x in links
+        )
+        if under_18 and (other_id in spouses or children.get(other_id) or has_relatives):
             raise DirectoryRefusedError("This person has a family of their own, so they are an adult.")
         if under_18:
             # An earlier choice was made as an adult, so a parent has to choose again.
@@ -1005,10 +1072,14 @@ def _add(
         )
         _save_without_login(
             db, other_id, new, under_18,
-            has_spouse=not is_child, parent_id=party_id, by=by,
+            has_spouse=not is_child and not is_relative, parent_id=party_id, by=by,
         )
 
-    if is_child:
+    if is_relative:
+        kind = next(kind for kind, name in RELATIVES.items() if name == new.relationship)
+        _link(db, kind, child=other_id, parent=party_id, by=by, name=new.relationship_name
+              if new.relationship == "other" else None)
+    elif is_child:
         _link(db, "Child Of", child=other_id, parent=party_id, by=by)
         if spouse_id is not None:
             _link(db, "Child Of", child=other_id, parent=spouse_id, by=by)
@@ -1023,6 +1094,19 @@ def _add(
             for parent_id in (party_id, other_id):
                 if child_id not in children.get(parent_id, []):
                     _link(db, "Child Of", child=child_id, parent=parent_id, by=by)
+
+
+def _check_relative(
+    party_id: int, new: NewFamilyMember | LinkedFamilyMember, links: list[dict[str, Any]]
+) -> None:
+    if new.is_under_18:
+        raise DirectoryRefusedError(ADULTS_ONLY)
+    if new.relationship == "other" and not new.relationship_name:
+        raise DirectoryRefusedError("Please enter how they are related, such as grandmother.")
+    if new.relationship in ONLY_ONE and any(
+        member.relationship == new.relationship for member in _relatives_of(party_id, links)
+    ):
+        raise DirectoryRefusedError(f"There is already a {new.relationship} in this family.")
 
 
 def _update(
@@ -1070,6 +1154,8 @@ def _remove(
         family = [owner_id, *own_children]
     elif party_id in own_children:
         family = [owner_id, *filter(None, [spouses.get(owner_id)])]
+    elif _is_in_family(db, tenant_id, owner_id, party_id):
+        family = [owner_id]
     else:
         raise PersonNotFoundError
 
@@ -1083,7 +1169,11 @@ def _remove(
     db.execute(
         text("DELETE FROM public.party_changerequest WHERE partyid = :id"), {"id": party_id}
     )
-    if _login_of(db, party_id) is None:
+    # Someone can be in more than one family, such as the mother of two members.
+    is_in_another = any(
+        party_id in (link["parent_party"], link["child_party"]) for link in _links(db, tenant_id)
+    )
+    if _login_of(db, party_id) is None and not is_in_another:
         _delete_person(db, party_id, by=by)
 
 
@@ -1135,15 +1225,17 @@ def _set_under_18(db: Session, party_id: int, under_18: bool, by: str) -> None:
     )
 
 
-def _link(db: Session, kind: str, child: int, parent: int, by: str) -> None:
+def _link(
+    db: Session, kind: str, child: int, parent: int, by: str, name: str | None = None
+) -> None:
     db.execute(
         text(
             "INSERT INTO public.partyrelationship "
-            "(relationshiptypeid, parent_party, child_party, validfromdate, createdby) "
-            "SELECT relationshiptypeid, :parent, :child, CURRENT_DATE, CAST(:by AS uuid) "
+            "(relationshiptypeid, parent_party, child_party, relationname, validfromdate, createdby) "
+            "SELECT relationshiptypeid, :parent, :child, :name, CURRENT_DATE, CAST(:by AS uuid) "
             "FROM public.ref_relationshiptype WHERE relationshiptypename = :kind"
         ),
-        {"kind": kind, "child": child, "parent": parent, "by": by},
+        {"kind": kind, "child": child, "parent": parent, "name": name, "by": by},
     )
 
 

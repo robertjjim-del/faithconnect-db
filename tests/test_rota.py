@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import text
 
 from tests.test_auth_security import TENANT_ID, add_second_church
-from tests.test_directory import ANITA, MARIA, Person, church, db  # noqa: F401
+from tests.test_directory import ANITA, MARIA, THOMAS, Person, church, db  # noqa: F401
 
 LOOKUPS = """
 INSERT INTO ref_servicetype VALUES (1, 'Sunday Worship'), (4, 'Bible Study');
@@ -478,10 +478,11 @@ def test_a_wife_without_a_login(rota, church, db):  # noqa: F811
     assert (turn["answer"], turn["note"]) == (None, None)
     assert "Anita is no longer" in answer(church.joseph, False, SOON + WEEK, 404)
 
-    # Once she has a login, only she sees and answers it.
+    # Once she has a login, he still sees it, but only she answers.
     rota.admin("POST", f"/admin/people/{anita}/invite",
                {"email": "anita@x.org", "password": "correct-horse"})
-    assert church.joseph("GET", "/my-rota") == []
+    turn, = church.joseph("GET", "/my-rota")
+    assert (turn["relative"], turn["has_login"], turn["can_answer"]) == ("Anita", True, False)
     assert "only answer for" in answer(church.joseph, False, expect=404)
 
 
@@ -503,10 +504,35 @@ def test_a_grown_up_child_without_a_login(rota, church):  # noqa: F811
     church.add(church.joseph, {"relationship": "child", "user_id": church.grace.id})
     for name in ("Maria Fernandes", "Grace Okafor", "Joseph Fernandes"):
         rota.put(name, job)
-    # Grace has a login, so only she sees hers. A child never answers for a parent.
+    # Grace has a login, so only she answers. A child never answers for a parent.
     turns = church.joseph("GET", "/my-rota")
-    assert [(t["relative"], t["answer"]) for t in turns] == [(None, None), ("Maria", None)]
+    assert [(t["relative"], t["can_answer"]) for t in turns] == [
+        (None, True), ("Grace", False), ("Maria", True)]
     assert [t["relative"] for t in church.grace("GET", "/my-rota")] == [None]
-    turns = church.joseph("PUT", f"/my-rota/{job}/{turns[1]['party_id']}/{SOON}",
+    turns = church.joseph("PUT", f"/my-rota/{job}/{turns[2]['party_id']}/{SOON}",
                           {"is_accepted": False, "note": "Exams"})
-    assert turns[1]["answer"] == "declined"
+    assert turns[2]["answer"] == "declined"
+
+
+def test_a_father_with_and_without_a_login(rota, church):  # noqa: F811
+    """Joseph answers for his father, and only sees the jobs of a sister who has a login."""
+    job = rota.job(2)
+    church.add(church.joseph, THOMAS)
+    church.add(church.joseph, {"relationship": "sister", "user_id": church.grace.id})
+    for name in ("Thomas Fernandes", "Grace Okafor"):
+        rota.put(name, job)
+    grace, thomas = church.joseph("GET", "/my-rota")
+    assert (grace["relative"], grace["has_login"], grace["can_answer"]) == ("Grace", True, False)
+    assert (thomas["relative"], thomas["has_login"], thomas["can_answer"]) == ("Thomas", False, True)
+
+    def decline(who, turn, expect=None):
+        return who("PUT", f"/my-rota/{job}/{turn['party_id']}/{SOON}",
+                   {"is_accepted": False, "note": "Away"}, expect)
+
+    assert "only answer for" in decline(church.joseph, grace, 404)
+    assert [t["answer"] for t in decline(church.joseph, thomas)] == [None, "declined"]
+    # What Grace declines is her own business, so it only disappears.
+    assert [t["note"] for t in decline(church.grace, grace)] == ["Away"]
+    assert [t["relative"] for t in church.joseph("GET", "/my-rota")] == ["Thomas"]
+    # Grace has not added Joseph, so she sees only her own.
+    assert [t["relative"] for t in church.grace("GET", "/my-rota")] == [None]

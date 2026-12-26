@@ -127,10 +127,10 @@ erDiagram
 
 | Domain | Table | Purpose |
 | :--- | :--- | :--- |
-| Tenant & Access | `tenant` | Top-level tenants (`tenantid`, `tenantname`, `createddate`, `slug`, `logo_url`, `statusid`). |
+| Tenant & Access | `tenant` | Top-level tenants (`tenantid`, `tenantname`, `createddate`, `slug`, `logo_url`, `statusid`), and the church's sign-up code (`joincode`, `joinopen`). |
 | Tenant & Access | `user_tenants` | Links `userapp` accounts to `tenant` records with a role from `ref_role`. |
 | Tenant & Access | `userapp` | System user accounts (`userid`, `username`, `status`, login/create timestamps). |
-| Tenant & Access | `userapp_request` | Logins an admin has not decided about yet, because the person may be in the church already. |
+| Tenant & Access | `userapp_request` | Logins an admin has not decided about yet, because the person may be in the church already, and people who registered with the church's QR code. Those have a hashed `password` and `emailconfirmed`. |
 | Tenant & Access | `password_reset_tokens` | Hashed, expiring password-reset tokens per `userapp` account. |
 | Tenant & Access | `userpartymapping` | Links `userapp` accounts to `party` records, with a role from `ref_role`. |
 | Party & Faith | `party` | Core organizations, faith bodies, trusts, charities, and individuals. |
@@ -183,7 +183,7 @@ In the app, admins can list the members of their own church, change a member's r
 
 ## Family Directory
 
-Members open **Church directory** to search for people in their own church, and **My directory listing** to choose what others see of them. In **My family** they add their husband or wife and children. A person added there has `party.operation_status` Pending, and only their family and the admins see them until an admin approves them in **Family requests**. Declining deletes what was entered. Members can also ask to change or remove someone approved, which waits in `party_changerequest` for an admin. What they take off the directory is hidden at once, and anything new is shown only after approval. Admins can add, change and remove family members themselves, with or without an app login, from a member's **Family and directory** or from the family's page in the directory. The routes are in `app/api/directory.py`, the rules in `app/services/directory.py` and the screens in `mobile_app/directory_screens.py`.
+Members open **Church directory** to search for people in their own church, and **My directory listing** to choose what others see of them. In **My family** they add their husband or wife, children, father, mother, brothers, sisters and other relatives. The last five are adults only, linked one way ("Father Of" to "Relative Of", with `relationname` for another relative), and are not shown on the family's page in the directory. A person added there has `party.operation_status` Pending, and only their family and the admins see them until an admin approves them in **Family requests**. Declining deletes what was entered. Members can also ask to change or remove someone approved, which waits in `party_changerequest` for an admin. What they take off the directory is hidden at once, and anything new is shown only after approval. Admins can add, change and remove family members themselves, with or without an app login, from a member's **Family and directory** or from the family's page in the directory. The routes are in `app/api/directory.py`, the rules in `app/services/directory.py` and the screens in `mobile_app/directory_screens.py`.
 
 - Nobody is listed until they agree. For someone without a login, the admin records how and when they agreed. Someone with a login chooses for themselves, and an admin can only hide them.
 - Under 18s appear by first name only, on their parents' page, and only if a parent agreed. Their contact details are not stored.
@@ -208,6 +208,18 @@ Someone can be added to a family first and get a login later. So that they are n
 - Someone whose details were entered by others is asked to check them when they first sign in (`needsconfirming` in `party_directorychoice`). From then on, only they can change them.
 - The admin types a temporary password for each new member and shares it with them. To email new members a link to choose their own password instead, which works for 7 days, set `INVITE_BY_EMAIL=true` in `.env`, together with the mail settings under Password Reset.
 
+## Register by QR Code
+
+An admin turns on **Accept new sign-ups** under **Invite by QR code**, and shares the code on WhatsApp or on the church screen. It opens `/join/<code>` in the app, which says which church it is for. People enter their name, email, mobile and a password. They can sign in, with their email address as username, only after an admin approves them under **New sign-ups**. The routes are in `app/api/signups.py`, the rules in `app/services/signups.py`, and the screens in `mobile_app/signup_screens.py` (admins) and `mobile_app/join_screens.py` (the public page).
+
+- The app checks that the email address is written correctly and that its domain receives email. If `SMTP_HOST` is set, it also sends a 6-digit code, and nothing is stored until the person enters it. Without `SMTP_HOST` there is no code, and the admin sees **Email confirmed: No**.
+- Before approving, the admin is asked about everyone in the church with a similar name or the same mobile or email, as under **Register member**.
+- The page never says that an address has a login already. The owner is told by email, and the admin in the list.
+- Under 18s can't register. Everyone gets the "Member" role.
+- **Make a new code** stops the old one at once.
+- The code holds the address the admin has open. A code made at `localhost` works only on that computer, so open the app at an address phones can reach first.
+- `APP_URL` is the address of the app that is used in the emails. On Render it is not needed.
+
 ## Services and Rotas
 
 Admins open **Services and rota** to add services, the jobs each one needs, and who does each job on which date. Members see their own dates in **My rota**, and everyone's in **Services**. The routes are in `app/api/rota.py` and the rules in `app/services/rota.py` and `app/services/volunteering.py`. The screens for admins are in `mobile_app/rota_screens.py` and `mobile_app/services_page.py`, and those for members in `mobile_app/member_rota.py` and `mobile_app/my_rota.py`.
@@ -219,12 +231,12 @@ Admins open **Services and rota** to add services, the jobs each one needs, and 
 - Every screen has the same menu, in `mobile_app/menu.py`: at the left on a computer (from 900 pixels wide), and a bar at the bottom on a phone. The home screen, in `mobile_app/home_screen.py`, shows members their next job and what is coming up, and shows admins what needs them first.
 - Admins and members have the same calendar of services, by week or by month, in `mobile_app/service_calendar.py`. On a computer it shows seven days side by side, with the rota of the chosen service under it. For admins the same service at the same time on several days is one entry in the list of services, and **Edit jobs** changes all its days.
 - The calendar and the time picker are in `mobile_app/calendar_fields.py`. A time that is not in `ref_timeslot` is added when an admin enters it.
-- **My rota** is a calendar of the member's own jobs, those of the family they answer for, and their offers. Both calendars share `mobile_app/calendar_view.py`. The next job is always at the top. `GET /my-rota` starts today, or on an earlier date with `since`.
+- **My rota** is a calendar of the member's own jobs and offers. **Family rota** is the same calendar with the jobs of everyone approved in **My family**, and a switch to include the member's own. Both are in `mobile_app/my_rota.py`, read `GET /my-rota`, and share `mobile_app/calendar_view.py`. The next job is always at the top. `GET /my-rota` starts today, or on an earlier date with `since`.
 - People waiting for approval can't be chosen. Someone with two jobs at one service gets a warning.
 - Under 18s, with or without a login, can be chosen only for a job an admin has opened to them (`openunder18` in `activitiesassignment`), on **Choose person**, in the job's menu or in **Edit jobs**. They can't be given a role. The app does not know which jobs need a DBS check, so the admin decides.
-- A parent linked by "Child Of" sees the child's jobs in **My rota** and accepts or declines each one (`isaccepted`, `answereddate` and `answeredby` in `activityassignment_individual`). They can change it until the day. A declined job counts as not filled. If no parent has a login, the rota tells the admin to ask them.
+- A parent linked by "Child Of" sees the child's jobs in **Family rota** and accepts or declines each one (`isaccepted`, `answereddate` and `answeredby` in `activityassignment_individual`). They can change it until the day. A declined job counts as not filled. If no parent has a login, the rota tells the admin to ask them.
 - Adults can say in the app that they can't do a job. They have to give a reason (`declinenote`), and so do parents. A declined job waits under **Needs your answer** on the admins' Services page until an admin chooses someone else or takes the person off. The home screen shows what waits, and the menu counts it. No email is sent.
-- A member also sees the jobs of an approved husband, wife or grown-up child who has no login, and can say that they can't do one. This stops once that person has a login (a row in `userpartymapping`), who then sees and answers their own.
+- A member can say that an adult in their family who has no login can't do a job. Once that person has a login (a row in `userpartymapping`), only they answer (`has_login` in the answer of `GET /my-rota`). The member still sees what they are on the rota for, but not what they declined.
 - Members can offer to do a job that nobody does, if an admin opened it with **Volunteers** in **Edit jobs** (`opentovolunteers` in `activitiesassignment`). A new job is closed. An offer is a row in `activityassignment_offer`, and the member is on the rota only once an admin approves it. Someone under 18 can't offer.
 - Members see the full names of adults who serve, and only the first name of someone under 18. Only admins see who declined or offered, and the messages.
 - The rota warns when only under 18s are serving at a service. Someone whose age was never recorded counts as an adult.

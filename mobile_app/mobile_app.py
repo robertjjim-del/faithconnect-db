@@ -230,9 +230,11 @@ def main(page: ft.Page):
         today = date.today().isoformat()
         if item == "home":
             menu.counts = home.counts()
-        elif item == "rota":
-            menu.counts["rota"] = sum(
-                t["date"] >= today and state_of(t, today) == "ask" for t in my_rota.my_rota.turns)
+        elif item in ("rota", "family_rota"):
+            # Both screens load the jobs of the whole family.
+            screen = my_rota.my_rota if item == "rota" else my_rota.family_rota
+            menu.counts["family_rota"] = sum(
+                t["date"] >= today and state_of(t, today) == "ask" for t in screen.turns)
         elif item == "requests":
             menu.counts["requests"] = len(directory.requests)
         elif item == "signups":
@@ -398,7 +400,9 @@ def main(page: ft.Page):
     )
     picker = PersonPicker(page, call_api, in_background, show_screen)
     rota = RotaScreens(page, call_api, in_background, show_screen, show_home, picker)
-    my_rota = MemberRota(page, call_api, in_background, show_screen, show_home)
+    my_rota = MemberRota(
+        page, call_api, in_background, show_screen, show_home,
+        show_family=in_background(lambda _e: show_my_family()))
     church = ChurchScreens(page, call_api, in_background, show_screen, show_home)
     serving = ServingScreens(page, call_api, in_background, show_screen, show_home, picker)
     duplicates = DuplicateScreens(page, call_api, in_background, show_screen, show_home)
@@ -417,6 +421,7 @@ def main(page: ft.Page):
 
     menu_screens = {
         "home": show_home, "services": show_services, "rota": my_rota.show_my_rota,
+        "family_rota": my_rota.show_family_rota,
         "directory": show_directory, "more": show_more, "members": show_members,
         "register": lambda _e: duplicates.show_register(on_back=show_home),
         "invite": signups.show_invite, "signups": signups.show_list,

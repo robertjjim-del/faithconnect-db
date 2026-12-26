@@ -1,8 +1,8 @@
-"""My rota: the jobs of a member and the family they answer for, by week or by month.
+"""My rota and Family rota: the jobs of a member, or of their family, by week or by month.
 
-`MemberRota` creates one `MyRota` and shows its `view`. On a wide screen the jobs are
-written in the days, with the chosen one at the side. On a phone the days have marks,
-and the jobs are listed under the calendar.
+`MemberRota` creates one `MyRota` and one `FamilyRota` and shows their `view`. On a wide
+screen the jobs are written in the days, with the chosen one at the side. On a phone the
+days have marks, and the jobs are listed under the calendar.
 """
 
 from datetime import date
@@ -73,7 +73,22 @@ def mark(state: str) -> ft.Control:
     return ft.Container(width=9, height=9, border_radius=5, bgcolor=color)
 
 
-def next_job(turn: dict, *controls: ft.Control) -> ft.Control:
+def switch_box(label: str, value: bool, subtitle: str, on_change) -> ft.Control:
+    """A switch in a panel, with On or Off beside it."""
+    return panel(ft.Row(
+        [
+            ft.Column([words(label), note(subtitle)], spacing=2, expand=True),
+            ft.Text("On" if value else "Off", size=15, color=DARK_BLUE,
+                    weight=ft.FontWeight.W_600),
+            ft.Semantics(label=label, content=ft.Switch(
+                value=value, active_track_color=BLUE, on_change=on_change)),
+        ],
+        spacing=12,
+    ))
+
+
+def next_job(turn: dict, *controls: ft.Control, heading: str = "Your next job",
+             name: str = "") -> ft.Control:
     """The next job, in the dark blue box at the top of the home screen and of My rota."""
     def line(value: str, size: int = 14, **options) -> ft.Text:
         return ft.Text(value, size=size, color=ft.Colors.WHITE, **options)
@@ -85,8 +100,8 @@ def next_job(turn: dict, *controls: ft.Control) -> ft.Control:
                     [
                         ft.Column(
                             [
-                                line("Your next job", 13),
-                                line(name_of(turn), 20, weight=ft.FontWeight.W_600),
+                                line(heading, 13),
+                                line(name or name_of(turn), 20, weight=ft.FontWeight.W_600),
                                 line(f"{turn['service']}, {long_date(turn['date'])[:-5]}, "
                                      f"{turn['start']}"),
                             ],
@@ -111,6 +126,15 @@ def next_job(turn: dict, *controls: ft.Control) -> ft.Control:
 
 
 class MyRota(CalendarView):
+    """The member's own jobs and offers. `FamilyRota` changes what is shown and its words."""
+
+    next_heading = "Your next job"
+    nothing_next = ("You have no job coming up.",
+                    "When you are on a rota, your next job is shown here.")
+    # Before "in December", "this week" and "in this week".
+    list_name = "Your jobs"
+    nobody_has = "You have no job"
+
     def __init__(self, page: ft.Page, call_api, in_background, show_services):
         self.call_api, self.show_services = call_api, show_services
         self.view = ft.ListView(expand=True, padding=16, spacing=14, visible=False)
@@ -118,7 +142,7 @@ class MyRota(CalendarView):
 
     def clear(self):
         super().clear()
-        # The jobs from `since` on.
+        # The jobs of the member and their family from `since` on.
         self.turns: list[dict] = []
         self.since = self.at
         # On a phone, the day whose jobs are listed, or None for the whole week or month.
@@ -163,6 +187,22 @@ class MyRota(CalendarView):
     def _close(self):
         self.declining = self.form = None
         self.done = ""
+
+    def _shown(self) -> list[dict]:
+        """The jobs that this screen is about."""
+        return [t for t in self.turns if not t["relative"]]
+
+    def _name(self, turn: dict) -> str:
+        return name_of(turn)
+
+    def _options(self) -> list[ft.Control]:
+        """What the member can set, above the calendar or beside it."""
+        return []
+
+    def _more(self) -> ft.Control:
+        return ft.Row([ft.TextButton(
+            "See all services, or volunteer", icon=ft.Icons.CALENDAR_MONTH, height=44,
+            on_click=self.show_services)])
 
     # --- What the member taps ---
     def _pick(self, day: date):
@@ -221,7 +261,7 @@ class MyRota(CalendarView):
         self.today = date.today().isoformat()
         self.states = {key_of(t): state_of(t, self.today) for t in self.turns}
         days = self.days()
-        coming = [t for t in self.turns if t["date"] >= self.today]
+        coming = [t for t in self._shown() if t["date"] >= self.today]
         following = next((t for t in coming if self._state(t) == "on"), None)
         waiting = [t for t in coming if self._state(t) == "ask"]
         body = (
@@ -234,11 +274,9 @@ class MyRota(CalendarView):
         top = [self._next(following)]
         done = [ft.Container(ft.Text(self.done, size=15, color=GREEN), padding=12,
                              bgcolor=PALE_GREEN, border_radius=8)] if self.done else []
-        more = ft.Row([ft.TextButton(
-            "See all services, or volunteer", icon=ft.Icons.CALENDAR_MONTH, height=44,
-            on_click=self.show_services)])
+        more, options = self._more(), self._options()
         if self.is_wide:
-            chosen = next((t for t in self.turns if key_of(t) == self.chosen), following)
+            chosen = next((t for t in self._shown() if key_of(t) == self.chosen), following)
             side = [
                 *done,
                 *([panel(title("Chosen job"), self._card(chosen))] if chosen else []),
@@ -248,7 +286,8 @@ class MyRota(CalendarView):
             self.control.expand = True
             controls = [ft.Row(
                 [self.control, ft.Column(
-                    top + side, width=350 if room(self.page) >= SPACIOUS else 300, spacing=16,
+                    options + top + side, spacing=16,
+                    width=350 if room(self.page) >= SPACIOUS else 300,
                     horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                 )],
                 spacing=20, vertical_alignment=ft.CrossAxisAlignment.START,
@@ -257,7 +296,7 @@ class MyRota(CalendarView):
             self.control.expand = None
             below = side if self.is_wide else [*done, self._list(), more]
             controls = [*top, *([] if self.is_wide else self._answer_bar(waiting)),
-                        self.control, *below]
+                        *options, self.control, *below]
         self.view.padding = PAGE_PADDING if self.is_wide else 16
         self.view.controls = controls
 
@@ -265,13 +304,12 @@ class MyRota(CalendarView):
         return self.states[key_of(turn)]
 
     def _on(self, day: date) -> list[dict]:
-        return [t for t in self.turns if t["date"] == day.isoformat()]
+        return [t for t in self._shown() if t["date"] == day.isoformat()]
 
     def _next(self, turn: dict | None) -> ft.Control:
         if turn is None:
-            return panel(words("You have no job coming up."),
-                         note("When you are on a rota, your next job is shown here."))
-        return next_job(turn)
+            return panel(words(self.nothing_next[0]), note(self.nothing_next[1]))
+        return next_job(turn, heading=self.next_heading, name=self._name(turn))
 
     def _answer_bar(self, waiting: list[dict]) -> list[ft.Control]:
         """On a phone, a button that opens the first job that needs an answer."""
@@ -300,7 +338,7 @@ class MyRota(CalendarView):
 
     def _legend(self) -> ft.Control:
         states = ["on", "offer", "no"]
-        if "ask" in self.states.values():
+        if any(self._state(t) == "ask" for t in self._shown()):
             states.insert(1, "ask")
         return ft.Row(
             [ft.Row([mark(s), ft.Text(STATES[s][0], size=13, color=MUTED)], spacing=7, tight=True)
@@ -321,12 +359,12 @@ class MyRota(CalendarView):
 
         return ft.Semantics(
             button=True, selected=on, exclude_semantics=True, on_tap=choose,
-            label=f"{name_of(turn)}, {turn['service']}, {long_date(turn['date'])} at "
+            label=f"{self._name(turn)}, {turn['service']}, {long_date(turn['date'])} at "
                   f"{turn['start']}, {status}",
             content=ft.Container(
                 ft.Column(
                     [
-                        line(name_of(turn), 2, weight=ft.FontWeight.W_600),
+                        line(self._name(turn), 2, weight=ft.FontWeight.W_600),
                         line(f"{turn['start']} {turn['service']}", 2),
                         line(status, 2, weight=ft.FontWeight.W_600),
                     ],
@@ -356,7 +394,7 @@ class MyRota(CalendarView):
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 f"{long_date(day.isoformat())}, " + (", ".join(
-                    f"{name_of(t)} {STATES[self._state(t)][0]}" for t in turns) or "no job"),
+                    f"{self._name(t)} {STATES[self._state(t)][0]}" for t in turns) or "no job"),
                 self.in_background(lambda _e: self._pick(day)), selected=on, height=46,
                 bgcolor=PALE_BLUE if on else "#F1F4F9" if turns and not is_other
                 else ft.Colors.WHITE,
@@ -374,14 +412,15 @@ class MyRota(CalendarView):
         unit = "month" if self.by_month else "week"
         if self.day:
             turns = self._on(self.day)
-            name, empty = long_date(self.day.isoformat())[:-5], "You have no job on this day."
+            name, empty = long_date(self.day.isoformat())[:-5], f"{self.nobody_has} on this day."
         else:
             turns = [t for day in self.days() if not self.by_month or day.month == self.at.month
                      for t in self._on(day)]
-            name = f"Your jobs in {self.at:%B}" if self.by_month else "Your jobs this week"
+            name = f"{self.list_name} in {self.at:%B}" if self.by_month else (
+                f"{self.list_name} this week")
             if not self.by_month and date.today() not in self.days():
-                name = "Your jobs in this week"
-            empty = f"You have no jobs in this {unit}."
+                name = f"{self.list_name} in this week"
+            empty = f"{self.nobody_has} in this {unit}."
         whole = self.in_background(lambda _e: self._pick(self.day))
         return panel(
             ft.Row([
@@ -404,7 +443,7 @@ class MyRota(CalendarView):
                     date_tile(turn["date"], month=True),
                     ft.Column(
                         [
-                            words(name_of(turn)),
+                            words(self._name(turn)),
                             note(f"{turn['service']}, {turn['start']} to {turn['end']}"),
                             ft.Row([mark(state), ft.Text(
                                 status, size=14, color=color.get(state, MUTED), expand=True,
@@ -428,7 +467,7 @@ class MyRota(CalendarView):
 
     def _status(self, turn: dict, state: str) -> tuple[str, list[ft.Control]]:
         """The words for a state, and the buttons or message under them."""
-        who, about = turn["relative"] or "You", f"{name_of(turn)}, {turn['service']}"
+        who, about = turn["relative"] or "You", f"{self._name(turn)}, {turn['service']}"
         text = [message(turn["note"])] if turn["note"] else []
         if turn["date"] < self.today:
             return {"no": f"{who} couldn’t do this", "offer": "You offered to do this",
@@ -441,10 +480,12 @@ class MyRota(CalendarView):
             return "You offered. Waiting for your church admin", [*text, buttons(ft.TextButton(
                 "Take back my offer", height=44,
                 on_click=self.in_background(lambda _e: self._take_back(turn))))]
+        if turn["has_login"]:
+            return STATES[state][0], [note("Has their own login, so only they can answer.")]
         if not turn["can_answer"]:
             return {"no": "A parent declined this", "parent": STATES["parent"][0]}.get(
                 state, "A parent accepted this"), []
-        on = f"{name_of(turn)} on {long_date(turn['date'])[:-5]}"
+        on = f"{self._name(turn)} on {long_date(turn['date'])[:-5]}"
         accept = self.in_background(
             lambda _e: self._answer(turn, True, None, f"Thank you. On the rota: {on}."))
         decline = self.in_background(lambda _e: self._ask_why(turn))
@@ -458,3 +499,45 @@ class MyRota(CalendarView):
             "Accepted" if turn["answer"] == "accepted" else STATES["on"][0])
         return status, [buttons(
             line_button(f"{turn['relative'] or 'I'} can’t do this", decline, about))]
+
+
+class FamilyRota(MyRota):
+    """The jobs of everyone in the member's family and, if they like, their own."""
+
+    next_heading = "Next in your family"
+    nothing_next = ("Nobody in your family has a job coming up.",
+                    "The jobs of everyone approved in My family are shown here.")
+    list_name = "Your family’s jobs"
+    nobody_has = "Nobody in your family has a job"
+
+    def __init__(self, page: ft.Page, call_api, in_background, show_family):
+        self.show_family = show_family
+        super().__init__(page, call_api, in_background, show_services=None)
+
+    def clear(self):
+        super().clear()
+        self.with_mine = False
+
+    def _shown(self) -> list[dict]:
+        return [t for t in self.turns if t["relative"] or self.with_mine]
+
+    def _name(self, turn: dict) -> str:
+        return name_of(turn) if turn["relative"] else f"You: {turn['job']}"
+
+    def _options(self) -> list[ft.Control]:
+        return [switch_box(
+            "Include my jobs", self.with_mine,
+            "Showing your family and you" if self.with_mine else "Showing only your family",
+            self.in_background(self._include_mine),
+        )]
+
+    def _include_mine(self, _e):
+        self._close()
+        self.with_mine = not self.with_mine
+        self.draw()
+        self.page.update()
+
+    def _more(self) -> ft.Control:
+        return ft.Row([ft.TextButton(
+            "See or change my family", icon=ft.Icons.FAMILY_RESTROOM, height=44,
+            on_click=self.show_family)])
