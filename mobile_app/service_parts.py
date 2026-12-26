@@ -22,7 +22,8 @@ COLORS = {
 OTHER_COLORS = ("#E6EDF8", "#1F3B73")
 
 
-def date_tile(value: str, special: bool = False) -> ft.Control:
+def date_tile(value: str, special: bool = False, month: bool = False) -> ft.Control:
+    """`month` adds the name of the month, for a list that can have several."""
     day = date.fromisoformat(value)
     ink = ft.Colors.WHITE if special else DARK_BLUE
     return ft.Container(
@@ -30,12 +31,13 @@ def date_tile(value: str, special: bool = False) -> ft.Control:
             [
                 ft.Text(f"{day:%a}", size=12, color=ink),
                 ft.Text(str(day.day), size=17, weight=ft.FontWeight.BOLD, color=ink),
+                *([ft.Text(f"{day:%b}", size=12, color=ink)] if month else []),
             ],
             spacing=0,
             alignment=ft.MainAxisAlignment.CENTER,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        width=48, height=48, border_radius=6, bgcolor=BLUE if special else PALE_BLUE,
+        width=48, height=64 if month else 48, border_radius=6, bgcolor=BLUE if special else PALE_BLUE,
     )
 
 
@@ -116,3 +118,31 @@ def job_row(when: dict, job: str, *controls: ft.Control, special: bool = False,
         border=ft.Border.only(bottom=ft.BorderSide(1, LINE)), ink=on_click is not None,
         on_click=on_click,
     )
+
+
+class NoteForm:
+    """A box to write to the church admins, with a button to send it.
+
+    `on_send` gets the note, which can be empty only if `is_needed` is false.
+    """
+
+    def __init__(self, page: ft.Page, label: str, hint: str, send: str, is_needed: bool,
+                 on_send, on_cancel, in_background):
+        self.page, self.is_needed, self.on_send = page, is_needed, on_send
+        self.field = ft.TextField(
+            label=label, multiline=True, min_lines=3, max_lines=6, max_length=300,
+            border_color="#8D9BB3", border_radius=8, helper=hint,
+        )
+        self.controls = [
+            self.field,
+            buttons(main_button(send, in_background(self._send)),
+                    ft.TextButton("Cancel", height=44, on_click=in_background(on_cancel))),
+        ]
+
+    def _send(self, _e):
+        value = (self.field.value or "").strip()
+        self.field.error = "Please write a few words" if self.is_needed and not value else None
+        if self.field.error:
+            self.page.update()
+            return
+        self.on_send(value or None)

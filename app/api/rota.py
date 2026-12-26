@@ -25,9 +25,12 @@ Db = Annotated[Session, Depends(get_db)]
 
 # --- Members ---
 @router.get("/my-rota")
-def my_rota(member: Member, db: Db) -> list[dict[str, Any]]:
-    """The dates on which the member and their children under 18 serve, from today on."""
-    return rota.my_rota(db, member["tenant_id"], member["user_id"])
+def my_rota(member: Member, db: Db, since: date | None = None) -> list[dict[str, Any]]:
+    """The dates on which the member and their children under 18 serve.
+
+    From today on, or from an earlier or later date with `since`.
+    """
+    return rota.my_rota(db, member["tenant_id"], member["user_id"], since)
 
 
 @router.put("/my-rota/{job_id}/{party_id}/{day}")

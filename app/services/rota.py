@@ -419,8 +419,10 @@ def remove_person(
 # ==============================================================================
 # A member's own rota, and their children's
 # ==============================================================================
-def my_rota(db: Session, tenant_id: str, user_id: str) -> list[dict[str, Any]]:
-    """When the member and their children under 18 serve from today on.
+def my_rota(
+    db: Session, tenant_id: str, user_id: str, since: date | None = None
+) -> list[dict[str, Any]]:
+    """When the member and their children under 18 serve, from today or `since` on.
 
     Each entry has the names of the others doing the same job. For a child, `child`
     is their first name. `answer` is what a parent said, and is empty for an adult who
@@ -431,6 +433,7 @@ def my_rota(db: Session, tenant_id: str, user_id: str) -> list[dict[str, Any]]:
     me = _party_of_user(db, tenant_id, user_id)
     if me is None:
         return []
+    since = since or date.today()
     children = {c["partyid"]: c["name"] for c in _own_young_children(db, tenant_id, me)}
     is_under_18 = _is_under_18(db, me)
     rows = db.execute(
@@ -448,11 +451,11 @@ def my_rota(db: Session, tenant_id: str, user_id: str) -> list[dict[str, Any]]:
               ON a.activitiesassignmentid = i.activitiesassignmentid
             JOIN public.ref_activitytype t ON t.activitytypeid = a.activitytypeid
             JOIN public.party p ON p.partyid = i.partyid
-            WHERE i.assignmentdate >= :today
+            WHERE i.assignmentdate >= :since
             ORDER BY lower(p.partyname), p.partyid
             """
         ),
-        {"ids": [me, *children], "today": date.today()},
+        {"ids": [me, *children], "since": since},
     ).all()
     offers = {
         (o.job_id, o.day): o for o in db.execute(
@@ -463,9 +466,9 @@ def my_rota(db: Session, tenant_id: str, user_id: str) -> list[dict[str, Any]]:
                 "FROM public.activityassignment_offer o "
                 "JOIN public.activitiesassignment a USING (activitiesassignmentid) "
                 "JOIN public.ref_activitytype t ON t.activitytypeid = a.activitytypeid "
-                "WHERE o.partyid = :me AND o.assignmentdate >= :today"
+                "WHERE o.partyid = :me AND o.assignmentdate >= :since"
             ),
-            {"me": me, "today": date.today()},
+            {"me": me, "since": since},
         )
     }
     known = {s["id"]: s for s in _services(db, tenant_id)}
@@ -475,7 +478,8 @@ def my_rota(db: Session, tenant_id: str, user_id: str) -> list[dict[str, Any]]:
         service = known[row.service_id]
         return turns.setdefault((row.job_id, row.day, whose), {
             "date": row.day, "job": row.job, "job_id": row.job_id, "service_id": row.service_id,
-            "service": service["name"], "start": service["start"], "with": [],
+            "service": service["name"], "start": service["start"], "end": service["end"],
+            "with": [],
             "party_id": whose, "child": children.get(whose), "answer": None, "note": None,
             "offer": None, "can_answer": whose != me or not is_under_18,
         })
