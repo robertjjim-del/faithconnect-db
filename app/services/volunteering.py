@@ -4,8 +4,9 @@ An offer is a row in `activityassignment_offer`. It puts nobody on the rota unti
 admin approves it. The rules of the rota itself are in `app/services/rota.py`, and as
 there, the church and the user always come from the signed-in user.
 
-Members see who is serving, with only the first name of someone under 18. They never
-see who declined or who offered.
+Members see who is serving, with only the first name of someone under 18. They see the
+name of a guest and where they come from, but not the phone number. They never see who
+declined or who offered.
 """
 
 from collections import defaultdict
@@ -19,6 +20,7 @@ from app.schemas.people import PersonChoice
 from app.schemas.rota import NewOffer
 from app.services.directory import _party_for_user, _party_of_user
 from app.services.errors import NotFoundError, RefusedError
+from app.services.guests import guests_on_rota
 from app.services.people import chosen_person
 from app.services.rota import (
     COMING, _filled, _is_needed, _is_under_18, _jobs, _service, _services, _takes_place,
@@ -120,16 +122,20 @@ def who_is_serving(
             mine[row.job_id] = ("declined" if declined else "serving", own_note)
         elif not declined:
             people[row.job_id].append(shown_name(row.partyname, row.isunder18))
+    guests = defaultdict(list)
+    for guest in guests_on_rota(db, [service_id], day, day):
+        guests[guest["job_id"]].append(
+            {"name": guest["name"], "comes_from": guest["comes_from"]})
     jobs = []
     for job in _jobs(db, [service_id])[service_id]:
         state, message = mine.get(job["id"], (None, None))
-        is_filled = bool(people[job["id"]]) or state == "serving"
+        is_filled = bool(people[job["id"]] or guests[job["id"]]) or state == "serving"
         # A job nobody did on a past date may not have existed then.
         if not is_filled and (is_past or not _is_needed(job, day)):
             continue
         jobs.append({
-            "id": job["id"], "name": job["name"], "people": people[job["id"]], "me": state,
-            "note": message,
+            "id": job["id"], "name": job["name"], "people": people[job["id"]],
+            "guests": guests[job["id"]], "me": state, "note": message,
             "can_offer": job["open_to_volunteers"]
             and not (is_past or is_filled or state or is_under_18),
         })
@@ -178,8 +184,8 @@ def empty_jobs(db: Session, tenant_id: str) -> list[dict[str, Any]]:
         found += [
             {"date": day, "job_id": job["id"], "job": job["name"], "service_id": service["id"],
              "service": service["name"], "start": service["start"],
-             "open_to_under_18s": job["open_to_under_18s"],
-             "open_to_volunteers": job["open_to_volunteers"]}
+             **{key: job[key] for key in (
+                 "open_to_under_18s", "open_to_volunteers", "allows_guests")}}
             for service in services if _takes_place(service, day)
             for job in jobs[service["id"]]
             if _is_needed(job, day) and (job["id"], day) not in filled
@@ -253,11 +259,15 @@ def answers(db: Session, tenant_id: str) -> list[dict[str, Any]]:
             """
             SELECT w.kind, w.job_id, w.party_id, w.day, w.note, p.partyname AS name,
                    p.isunder18 IS TRUE AS is_under_18, a.servicescheduleid AS service_id,
-                   a.openunder18 AS open_to_under_18s, t.activitytype_name AS job,
+                   a.openunder18 AS open_to_under_18s, t.allowsguests AS allows_guests,
+                   t.activitytype_name AS job,
                    EXISTS (
                        SELECT 1 FROM public.activityassignment_individual other
                        WHERE other.activitiesassignmentid = w.job_id
                          AND other.assignmentdate = w.day AND other.isaccepted IS NOT FALSE
+                   ) OR EXISTS (
+                       SELECT 1 FROM public.activityassignment_guest g
+                       WHERE g.activitiesassignmentid = w.job_id AND g.assignmentdate = w.day
                    ) AS is_filled
             FROM (
                 SELECT 'declined' AS kind, activitiesassignmentid AS job_id, partyid AS party_id,

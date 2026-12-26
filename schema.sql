@@ -79,6 +79,28 @@ ALTER TABLE public.activitiesassignment ALTER COLUMN activitiesassignmentid ADD 
 
 
 --
+-- Name: activityassignment_guest; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.activityassignment_guest (
+    activitiesassignmentid integer NOT NULL,
+    guestid integer NOT NULL,
+    assignmentdate date NOT NULL,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
+);
+
+
+--
+-- Name: TABLE activityassignment_guest; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.activityassignment_guest IS 'Guests who do an activity assignment on a given date.';
+
+
+--
 -- Name: activityassignment_individual; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -213,6 +235,45 @@ CREATE TABLE public.country_lookup (
 --
 
 COMMENT ON TABLE public.country_lookup IS 'Reference lookup of countries (e.g., UK and IN).';
+
+
+--
+-- Name: guest; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.guest (
+    guestid integer NOT NULL,
+    tenantid uuid NOT NULL,
+    guestname character varying(100) NOT NULL,
+    comesfrom character varying(100),
+    phone character varying(20),
+    islisted boolean DEFAULT true NOT NULL,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
+);
+
+
+--
+-- Name: TABLE guest; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.guest IS 'People from outside the church who can be put on its rota. They have no login.';
+
+
+--
+-- Name: guest_guestid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.guest ALTER COLUMN guestid ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.guest_guestid_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 
 --
@@ -716,7 +777,8 @@ CREATE TABLE public.ref_activitytype (
     createddate timestamp with time zone DEFAULT now(),
     createdby uuid,
     lastupdateddate timestamp with time zone,
-    lastupdatedby uuid
+    lastupdatedby uuid,
+    allowsguests boolean DEFAULT true NOT NULL
 );
 
 
@@ -1152,6 +1214,14 @@ ALTER TABLE ONLY public.activitiesassignment
 
 
 --
+-- Name: activityassignment_guest activityassignment_guest_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.activityassignment_guest
+    ADD CONSTRAINT activityassignment_guest_pkey PRIMARY KEY (activitiesassignmentid, guestid, assignmentdate);
+
+
+--
 -- Name: activityassignment_individual activityassignment_individual_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1197,6 +1267,14 @@ ALTER TABLE ONLY public.city_lookup
 
 ALTER TABLE ONLY public.country_lookup
     ADD CONSTRAINT country_lookup_pkey PRIMARY KEY (countrycode);
+
+
+--
+-- Name: guest guest_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.guest
+    ADD CONSTRAINT guest_pkey PRIMARY KEY (guestid);
 
 
 --
@@ -1589,6 +1667,22 @@ ALTER TABLE ONLY public.activitiesassignment
 
 
 --
+-- Name: activityassignment_guest activityassignment_guest_activitiesassignmentid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.activityassignment_guest
+    ADD CONSTRAINT activityassignment_guest_activitiesassignmentid_fkey FOREIGN KEY (activitiesassignmentid) REFERENCES public.activitiesassignment(activitiesassignmentid) ON UPDATE RESTRICT ON DELETE CASCADE;
+
+
+--
+-- Name: activityassignment_guest activityassignment_guest_guestid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.activityassignment_guest
+    ADD CONSTRAINT activityassignment_guest_guestid_fkey FOREIGN KEY (guestid) REFERENCES public.guest(guestid) ON UPDATE RESTRICT ON DELETE CASCADE;
+
+
+--
 -- Name: activityassignment_individual activityassignment_individual_activitiesassignmentid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1650,6 +1744,14 @@ ALTER TABLE ONLY public.city_lookup
 
 ALTER TABLE ONLY public.city_lookup
     ADD CONSTRAINT city_lookup_statecode_countrycode_fkey FOREIGN KEY (statecode, countrycode) REFERENCES public.state_lookup(statecode, countrycode) ON UPDATE RESTRICT ON DELETE RESTRICT;
+
+
+--
+-- Name: guest guest_tenantid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.guest
+    ADD CONSTRAINT guest_tenantid_fkey FOREIGN KEY (tenantid) REFERENCES public.tenant(tenantid) ON UPDATE RESTRICT ON DELETE CASCADE;
 
 
 --
@@ -1979,6 +2081,12 @@ ALTER TABLE ONLY public.userpartymapping
 ALTER TABLE public.activitiesassignment ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: activityassignment_guest; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.activityassignment_guest ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: activityassignment_individual; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -2007,6 +2115,12 @@ ALTER TABLE public.city_lookup ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.country_lookup ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: guest; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.guest ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: individual_compliance; Type: ROW SECURITY; Schema: public; Owner: -

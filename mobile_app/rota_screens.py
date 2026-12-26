@@ -12,6 +12,7 @@ from calendar_fields import MonthCalendar, TimeSheet, length_in_words
 from directory_screens import (
     ask, confirm_button, find_people, heading, note, picture, primary_button, text_field,
 )
+from guest_form import GuestForm, guest_words
 from member_screens import AMBER, BLUE, INK, LINE, MUTED
 from service_parts import (
     DARK_BLUE, WIDE, buttons, line_button, long_date, message, title, warning,
@@ -94,7 +95,10 @@ def time_card(title: str, subtitle: str, times: dict, on_click) -> ft.Control:
 
 
 class PersonPicker:
-    """A screen to choose one person from everyone who can be given a job or a role."""
+    """A screen to choose one person from everyone who can be given a job or a role.
+
+    For a job, the guests of the church are in the list too. They have a `guest_id`.
+    """
 
     def __init__(self, page: ft.Page, call_api, in_background, show_screen):
         self.page = page
@@ -102,7 +106,7 @@ class PersonPicker:
         self.in_background = in_background
         self.show_screen = show_screen
         self.people: list[dict] = []
-        self.on_choose = None
+        self.on_choose = self.on_change_guest = None
         self.search = ft.TextField(
             hint_text="Search name", prefix_icon=ft.Icons.SEARCH, border_radius=8,
             border_color="#8D9BB3",
@@ -111,11 +115,12 @@ class PersonPicker:
         )
         # What to know about under 18s in this list, with a button to allow them.
         self.hint = ft.Container()
+        self.guest_button = ft.Container()
         self.rows = ft.ListView(expand=True)
         self.view = ft.Column(
             [
                 ft.Container(
-                    ft.Column([self.search, self.hint], spacing=10,
+                    ft.Column([self.search, self.guest_button, self.hint], spacing=10,
                               horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
                     padding=16,
                 ),
@@ -125,19 +130,36 @@ class PersonPicker:
             spacing=0, expand=True, visible=False,
         )
 
-    def show(self, title: str, on_choose, on_back, under_18s: bool = False, on_allow=None):
+    def show(self, title: str, on_choose, on_back, under_18s: bool = False, on_allow=None,
+             on_add_guest=None, on_change_guest=None, no_guests: str = ""):
         """Open the list. `on_choose` gets the person that was tapped.
 
         If `under_18s` is false they are left out. `on_allow` is then called by a
         button that lets under 18s do the job. A role has no such button.
+
+        With `on_add_guest`, guests can be chosen too. It gets the name that was typed in
+        the search, and `on_change_guest` gets the guest to change. `no_guests` says
+        instead why a guest can't do this job.
         """
         everyone = self.call_api("GET", "/admin/people?under_18s=true")
-        if everyone is None:
+        guests = [] if on_add_guest is None else self.call_api("GET", "/admin/guests")
+        if everyone is None or guests is None:
             return
         self.people = [p for p in everyone if under_18s or not p["is_under_18"]]
-        self.on_choose = on_choose
+        hidden = len(everyone) - len(self.people)
+        self.people = sorted(
+            self.people + [{**g, "is_under_18": False} for g in guests],
+            key=lambda p: (p["name"] or "").lower())
+        self.on_choose, self.on_change_guest = on_choose, on_change_guest
         self.search.value = ""
-        self.hint.content = self._hint(under_18s, len(everyone) - len(self.people), on_allow)
+        self.hint.content = self._hint(under_18s, hidden, on_allow)
+        self.guest_button.visible = on_add_guest is not None or bool(no_guests)
+        self.guest_button.content = note(no_guests) if on_add_guest is None else ft.OutlinedButton(
+            "Add a guest", icon=ft.Icons.PERSON_ADD_ALT, height=44,
+            tooltip="Add a visiting speaker, or anyone else who is not in your church",
+            on_click=self.in_background(
+                lambda _e: on_add_guest((self.search.value or "").strip())),
+        )
         self._draw()
         self.show_screen(self.view, title, on_back=on_back, scroll=False)
 
@@ -166,7 +188,8 @@ class PersonPicker:
         )
 
     def clear(self):
-        self.people, self.rows.controls, self.hint.content = [], [], None
+        self.people, self.rows.controls = [], []
+        self.hint.content = self.guest_button.content = None
 
     def _search_changed(self):
         self._draw()
@@ -179,9 +202,15 @@ class PersonPicker:
                     [picture(p["name"], 42),
                      ft.Column(
                          [ft.Text(p["name"], size=16, weight=ft.FontWeight.W_500, color=INK),
-                          *([note("Under 18")] if p["is_under_18"] else [])],
+                          *([note("Under 18")] if p["is_under_18"] else []),
+                          *([note(guest_words(p))] if "guest_id" in p else [])],
                          spacing=2, expand=True,
-                     )],
+                     ),
+                     *([ft.IconButton(
+                         ft.Icons.EDIT_OUTLINED, icon_size=20, icon_color=MUTED,
+                         tooltip=f"Change {p['name']}",
+                         on_click=self.in_background(lambda _e, p=p: self.on_change_guest(p)),
+                     )] if "guest_id" in p else [])],
                     spacing=12,
                 ),
                 padding=ft.Padding.symmetric(horizontal=16, vertical=11),
@@ -434,14 +463,16 @@ class RotaScreens:
     def choose_instead(self, answer: dict, back):
         self.day = answer["date"]
         job = {"id": answer["job_id"], "name": answer["job"],
-               "open_to_under_18s": answer["open_to_under_18s"]}
+               "open_to_under_18s": answer["open_to_under_18s"],
+               "allows_guests": answer["allows_guests"]}
         self._choose_person(job, instead_of=answer["party_id"], back=back)
 
     def choose_for(self, job: dict, back):
         """Choose someone for a job that nobody does. `job` is one of `/admin/home`."""
         self.day = job["date"]
         self._choose_person({"id": job["job_id"], "name": job["job"],
-                             "open_to_under_18s": job["open_to_under_18s"]}, back=back)
+                             "open_to_under_18s": job["open_to_under_18s"],
+                             "allows_guests": job["allows_guests"]}, back=back)
 
     def take_off(self, answer: dict, back):
         path = f"/admin/jobs/{answer['job_id']}/people/{answer['party_id']}/{answer['date']}"
@@ -679,9 +710,11 @@ class RotaScreens:
 
     def _rota(self, rota: dict) -> list[ft.Control]:
         """The jobs of one date, with who does them."""
+        has_guest = any("guest_id" in p for job in rota["jobs"] for p in job["people"])
         controls = [
             *([ft.Container(
-                warning("Only under 18s are serving at this service. Please add an adult."),
+                warning(f"Only under 18s{' and guests' if has_guest else ''} are serving at this "
+                        f"service. Please add an adult{' from your church' if has_guest else ''}."),
                 padding=ft.Padding.only(left=16, right=16, top=12),
             )] if rota["needs_adult"] and not rota["is_past"] else []),
             *(self._job(job, rota["is_past"]) for job in rota["jobs"]),
@@ -718,6 +751,10 @@ class RotaScreens:
             rows.append(note("Open to volunteers"))
         for person in job["people"]:
             words = [ft.Text(person["name"], size=16, color=INK)]
+            if "guest_id" in person:
+                words.append(note(guest_words(person)))
+                if person["phone"]:
+                    words.append(note(person["phone"]))
             if person["answer"]:
                 status, needs_action = answer_status(person)
                 words.append(
@@ -797,10 +834,38 @@ class RotaScreens:
         """`instead_of` declined and is taken off. `back` opens the screen to return to."""
         back = back or self._reload
 
-        def chosen(person: dict):
-            body = {**person_ids(person), "date": self.day, "instead_of": instead_of}
-            if self.call_api("POST", f"/admin/jobs/{job['id']}/people", body) is not None:
+        def put(kind: str, who: dict):
+            body = {**who, "date": self.day, "instead_of": instead_of}
+            if self.call_api("POST", f"/admin/jobs/{job['id']}/{kind}", body) is not None:
                 back()
+
+        def chosen(person: dict):
+            if "guest_id" in person:
+                put("guests", {"guest_id": person["guest_id"]})
+            else:
+                put("people", person_ids(person))
+
+        def again(_e=None):
+            self._choose_person(job, instead_of, back)
+
+        def add_guest(name: str):
+            self._show_guest_form("Add a guest", GuestForm(
+                self.page, self.in_background, {"name": name}, f"Add as {job['name']}",
+                lambda details: put("guests", {"guest": details})), again)
+
+        def change_guest(guest: dict):
+            path = f"/admin/guests/{guest['guest_id']}"
+
+            def save(details: dict):
+                if self.call_api("PUT", path, details) is not None:
+                    again()
+
+            def remove():
+                if self.call_api("DELETE", path) is not None:
+                    again()
+
+            self._show_guest_form("Guest", GuestForm(
+                self.page, self.in_background, guest, "Save changes", save, remove), again)
 
         def allow():
             body = {"open_to_under_18s": True}
@@ -809,8 +874,16 @@ class RotaScreens:
 
         self.picker.show(
             job["name"], chosen, on_back=back, under_18s=job["open_to_under_18s"],
-            on_allow=allow,
+            on_allow=allow, on_add_guest=add_guest if job["allows_guests"] else None,
+            on_change_guest=change_guest,
+            no_guests="" if job["allows_guests"]
+            else "Guests can’t do this job, because it needs safeguarding checks.",
         )
+
+    def _show_guest_form(self, name: str, form: GuestForm, on_back):
+        self.form.controls = form.controls
+        self._fit_form()
+        self.show_screen(self.form, name, on_back=on_back)
 
     def _switch(self, job: dict, key: str):
         """Open the job to under 18s or to volunteers on all dates, or close it to them."""
@@ -819,8 +892,9 @@ class RotaScreens:
             self._reload()
 
     def _take_off(self, job: dict, person: dict):
-        path = f"/admin/jobs/{job['id']}/people/{person['party_id']}/{self.day}"
-        if self.call_api("DELETE", path) is not None:
+        who = (f"guests/{person['guest_id']}" if "guest_id" in person
+               else f"people/{person['party_id']}")
+        if self.call_api("DELETE", f"/admin/jobs/{job['id']}/{who}/{self.day}") is not None:
             self._reload()
 
     def _ask_to_stop(self, job: dict):
