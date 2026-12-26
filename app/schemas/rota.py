@@ -65,6 +65,17 @@ class NewJob(BaseModel):
     activity_type_id: int
 
 
+class JobChange(BaseModel):
+    # Whether someone under 18 can be chosen for the job.
+    open_to_under_18s: bool
+
+
+class Answer(BaseModel):
+    """What a parent says to a job for their child."""
+
+    is_accepted: bool
+
+
 class StopJob(BaseModel):
     # The first date on which the job is no longer needed.
     from_date: date

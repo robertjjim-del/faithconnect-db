@@ -26,6 +26,25 @@ def long_date(value: str) -> str:
     return f"{day:%A} {day.day} {day:%B %Y}"
 
 
+def answers_summary(turns: list[dict]) -> str:
+    """How many jobs of their children a parent has not answered, for the home screen."""
+    count = sum(1 for t in turns if t["child"] and t["answer"] == "waiting")
+    if not count:
+        return "See when you are serving"
+    return f"{count} {'job' if count == 1 else 'jobs'} to accept for your children"
+
+
+def child_status(person: dict) -> tuple[str, bool]:
+    """The line under a child on the rota, and whether the admin has something to do."""
+    if person["answer"] == "accepted":
+        return "Under 18. A parent accepted", False
+    if person["answer"] == "declined":
+        return "Declined. Please choose someone else", True
+    if person["parent_has_login"]:
+        return "Under 18. Waiting for a parent to accept", False
+    return "Under 18. No parent has a login, so please ask them yourself", True
+
+
 def services_summary(coming: list[dict]) -> str:
     """The first date that still needs someone, for the home screen."""
     for service in coming:
@@ -122,25 +141,64 @@ class PersonPicker:
             content_padding=ft.Padding.symmetric(horizontal=12, vertical=10),
             on_change=lambda _e: self._search_changed(),
         )
+        # What to know about under 18s in this list, with a button to allow them.
+        self.hint = ft.Container()
         self.rows = ft.ListView(expand=True)
         self.view = ft.Column(
-            [ft.Container(self.search, padding=16), self.rows],
+            [
+                ft.Container(
+                    ft.Column([self.search, self.hint], spacing=10,
+                              horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+                    padding=16,
+                ),
+                self.rows,
+            ],
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             spacing=0, expand=True, visible=False,
         )
 
-    def show(self, title: str, on_choose, on_back):
-        """Open the list. `on_choose` gets the person that was tapped."""
-        people = self.call_api("GET", "/admin/people")
-        if people is None:
+    def show(self, title: str, on_choose, on_back, under_18s: bool = False, on_allow=None):
+        """Open the list. `on_choose` gets the person that was tapped.
+
+        If `under_18s` is false they are left out. `on_allow` is then called by a
+        button that lets under 18s do the job. A role has no such button.
+        """
+        everyone = self.call_api("GET", "/admin/people?under_18s=true")
+        if everyone is None:
             return
-        self.people, self.on_choose = people, on_choose
+        self.people = [p for p in everyone if under_18s or not p["is_under_18"]]
+        self.on_choose = on_choose
         self.search.value = ""
+        self.hint.content = self._hint(under_18s, len(everyone) - len(self.people), on_allow)
         self._draw()
         self.show_screen(self.view, title, on_back=on_back, scroll=False)
 
+    def _hint(self, under_18s: bool, hidden: int, on_allow) -> ft.Control:
+        if under_18s:
+            return note("A parent will be asked to accept for anyone under 18.")
+        if on_allow is None:
+            return note("People under 18 are not in this list.")
+        if not hidden:
+            return note("This job is for adults only.")
+        people = "1 person under 18 is" if hidden == 1 else f"{hidden} people under 18 are"
+        return ft.Container(
+            ft.Column(
+                [
+                    ft.Text(f"{people} hidden, because this job is for adults only.", size=15,
+                            color=INK),
+                    ft.FilledButton(
+                        "Allow under 18s for this job", icon=ft.Icons.CHILD_CARE, height=44,
+                        bgcolor=BLUE, color=ft.Colors.WHITE,
+                        on_click=self.in_background(lambda _e: on_allow()),
+                    ),
+                ],
+                spacing=10,
+            ),
+            padding=14, bgcolor="#EEF3FB", border=ft.Border.all(1, BLUE), border_radius=8,
+        )
+
     def clear(self):
-        self.people, self.rows.controls = [], []
+        self.people, self.rows.controls, self.hint.content = [], [], None
 
     def _search_changed(self):
         self._draw()
@@ -151,7 +209,11 @@ class PersonPicker:
             ft.Container(
                 content=ft.Row(
                     [picture(p["name"], 42),
-                     ft.Text(p["name"], size=16, weight=ft.FontWeight.W_500, color=INK, expand=True)],
+                     ft.Column(
+                         [ft.Text(p["name"], size=16, weight=ft.FontWeight.W_500, color=INK),
+                          *([note("Under 18")] if p["is_under_18"] else [])],
+                         spacing=2, expand=True,
+                     )],
                     spacing=12,
                 ),
                 padding=ft.Padding.symmetric(horizontal=16, vertical=11),
@@ -160,7 +222,7 @@ class PersonPicker:
                 on_click=self.in_background(lambda _e, p=p: self.on_choose(p)),
             )
             for p in find_people(self.people, self.search.value or "")
-        ] or [ft.Container(note("No one matches. People under 18 are not in this list."), padding=16)]
+        ] or [ft.Container(note("No one matches."), padding=16)]
 
 
 def person_ids(person: dict) -> dict:
@@ -478,8 +540,27 @@ class RotaScreens:
                     return
             reload()
 
+        def open_to_under_18s(name: str, is_open: bool):
+            for job_id in group["jobs"][name]:
+                body = {"open_to_under_18s": is_open}
+                if self.call_api("PUT", f"/admin/jobs/{job_id}", body) is None:
+                    break
+            else:
+                reload()
+                return
+            # Show the switch as it was, and keep the message that says why.
+            switches[name].value = not is_open
+            self.page.update()
+
+        switches: dict[str, ft.Switch] = {}
+
         def row(name: str) -> ft.Control:
             only = len(group["jobs"][name])
+            switches[name] = ft.Switch(
+                value=name not in group["adults_only"], active_track_color=BLUE,
+                on_change=self.in_background(
+                    lambda _e: open_to_under_18s(name, bool(switches[name].value))),
+            )
             return ft.Container(
                 ft.Row([
                     ft.Column(
@@ -487,6 +568,8 @@ class RotaScreens:
                          *([note(f"On {only} of {len(parts)}")] if only < len(parts) else [])],
                         spacing=2, expand=True,
                     ),
+                    note("Under 18s"),
+                    ft.Semantics(label=f"Under 18s can do {name}", content=switches[name]),
                     ft.IconButton(
                         ft.Icons.CLOSE, icon_size=18, icon_color=MUTED, tooltip=f"Remove {name}",
                         on_click=lambda _e: ask(
@@ -506,6 +589,8 @@ class RotaScreens:
             ft.Column([row(name) for name in group["jobs"]], spacing=4,
                       horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
             if group["jobs"] else note("No jobs yet."),
+            *([note("Switch on Under 18s for the jobs that children can do. A parent is asked to "
+                    "accept each time.")] if group["jobs"] else []),
             ft.Row([kind]),
             primary_button("Add job", self.in_background(add)),
         ]
@@ -541,6 +626,10 @@ class RotaScreens:
                 padding=ft.Padding.symmetric(horizontal=4, vertical=14 if special else 6),
                 border=ft.Border.only(bottom=ft.BorderSide(1, LINE)),
             ),
+            *([ft.Container(
+                warning("Only under 18s are serving at this service. Please add an adult."),
+                padding=ft.Padding.only(left=16, right=16, top=12),
+            )] if rota["needs_adult"] and not rota["is_past"] else []),
             *(self._job(job, rota["is_past"]) for job in rota["jobs"]),
         ]
         if rota["is_past"]:
@@ -576,10 +665,16 @@ class RotaScreens:
         choose = self.in_background(lambda _e: self._choose_person(job))
         rows: list[ft.Control] = []
         for person in job["people"]:
+            words = [ft.Text(person["name"], size=16, color=INK)]
+            if person["answer"]:
+                status, needs_action = child_status(person)
+                words.append(
+                    ft.Text(status, size=14, color=AMBER if needs_action and not is_past else MUTED)
+                )
             rows.append(ft.Row(
                 [
                     picture(person["name"], 34),
-                    ft.Text(person["name"], size=16, color=INK, expand=True),
+                    ft.Column(words, spacing=0, expand=True),
                     *([] if is_past else [ft.IconButton(
                         ft.Icons.CLOSE, icon_size=18, icon_color=MUTED,
                         tooltip=f"Take {person['name']} off {job['name']}",
@@ -606,6 +701,11 @@ class RotaScreens:
             items=[
                 ft.PopupMenuItem("Add another person" if job["people"] else "Choose person",
                                  icon=ft.Icons.PERSON_ADD_ALT, on_click=choose),
+                ft.PopupMenuItem(
+                    "Keep for adults only" if job["open_to_under_18s"] else "Open to under 18s",
+                    icon=ft.Icons.CHILD_CARE,
+                    on_click=self.in_background(lambda _e: self._open_to_under_18s(job)),
+                ),
                 ft.PopupMenuItem("Remove this job", icon=ft.Icons.DELETE_OUTLINE,
                                  on_click=lambda _e: self._ask_to_stop(job)),
             ],
@@ -613,7 +713,9 @@ class RotaScreens:
         return ft.Container(
             content=ft.Column(
                 [
-                    ft.Row([ft.Container(heading(job["name"]), expand=True),
+                    ft.Row([ft.Container(heading(
+                                job["name"] + (", open to under 18s" if job["open_to_under_18s"]
+                                               and not is_past else "")), expand=True),
                             *([] if is_past else [menu])]),
                     *rows,
                 ],
@@ -629,7 +731,20 @@ class RotaScreens:
             if self.call_api("POST", f"/admin/jobs/{job['id']}/people", body) is not None:
                 self._reload()
 
-        self.picker.show(job["name"], chosen, on_back=self._reload)
+        def allow():
+            body = {"open_to_under_18s": True}
+            if self.call_api("PUT", f"/admin/jobs/{job['id']}", body) is not None:
+                self._choose_person({**job, "open_to_under_18s": True})
+
+        self.picker.show(
+            job["name"], chosen, on_back=self._reload, under_18s=job["open_to_under_18s"],
+            on_allow=allow,
+        )
+
+    def _open_to_under_18s(self, job: dict):
+        body = {"open_to_under_18s": not job["open_to_under_18s"]}
+        if self.call_api("PUT", f"/admin/jobs/{job['id']}", body) is not None:
+            self._reload()
 
     def _take_off(self, job: dict, person: dict):
         path = f"/admin/jobs/{job['id']}/people/{person['party_id']}/{self.day}"
@@ -675,11 +790,49 @@ class RotaScreens:
     # --- A member's own rota ---
     def show_my_rota(self, _e=None):
         turns = self.call_api("GET", "/my-rota")
-        if turns is None:
-            return
+        if turns is not None:
+            self._draw_my_rota(turns)
+
+    def _answer(self, turn: dict, is_accepted: bool):
+        path = f"/my-rota/{turn['job_id']}/{turn['party_id']}/{turn['date']}"
+        turns = self.call_api("PUT", path, {"is_accepted": is_accepted})
+        if turns is not None:
+            self._draw_my_rota(turns)
+
+    def _answer_row(self, turn: dict) -> list[ft.Control]:
+        """What a parent said to this job, with buttons if it is their child's."""
+        if not turn["answer"]:
+            return []
+
+        def button(kind, label: str, is_accepted: bool, **options) -> ft.Control:
+            return kind(
+                label, on_click=self.in_background(lambda _e: self._answer(turn, is_accepted)),
+                tooltip=f"{label} {turn['job']} for {turn['child']}", **options,
+            )
+
+        if turn["answer"] == "waiting":
+            if not turn["child"]:
+                return [note("Waiting for a parent to accept")]
+            return [ft.Row([
+                button(ft.FilledButton, "Accept", True, bgcolor=BLUE, color=ft.Colors.WHITE),
+                button(ft.OutlinedButton, "Decline", False),
+            ], spacing=8)]
+        accepted = turn["answer"] == "accepted"
+        said = "accepted" if accepted else "declined"
+        if not turn["child"]:
+            return [note(f"A parent {said} this")]
+        return [ft.Row([
+            ft.Text(said.capitalize(), size=14, color=MUTED if accepted else AMBER),
+            button(ft.TextButton, "Decline instead" if accepted else "Accept instead", not accepted),
+        ], spacing=8)]
+
+    def _draw_my_rota(self, turns: list[dict]):
+        has_children = any(t["child"] for t in turns)
         controls: list[ft.Control] = [ft.Container(
             ft.Text(
-                "This is when you are serving." if turns else "You are not on a rota at the moment.",
+                ("This is when you and your children are serving. Please accept or decline for "
+                 "your children." if has_children else "This is when you are serving.")
+                if turns else "You are not on a rota at the moment.",
                 size=16, color=MUTED,
             ),
             padding=ft.Padding.only(left=16, right=16, top=16),
@@ -691,14 +844,17 @@ class RotaScreens:
                 month = (day.year, day.month)
                 controls.append(section(f"{day:%B %Y}"))
             same_service = [
-                t for t in turns if (t["date"], t["service_id"]) == (turn["date"], turn["service_id"])
+                t for t in turns if t["answer"] != "declined" and all(
+                    t[key] == turn[key] for key in ("date", "service_id", "party_id"))
             ]
             words = [
-                ft.Text(turn["job"], size=16, weight=ft.FontWeight.W_500, color=INK),
+                ft.Text(f"{turn['child']}: {turn['job']}" if turn["child"] else turn["job"],
+                        size=16, weight=ft.FontWeight.W_500, color=INK),
                 note(f"{turn['service']}, {turn['start']}"),
             ]
             if turn["with"]:
                 words.append(note(f"With {', '.join(turn['with'])}"))
+            words += self._answer_row(turn)
             controls.append(ft.Container(
                 ft.Row([date_tile(turn["date"]), ft.Column(words, spacing=2, expand=True)],
                        spacing=14, vertical_alignment=ft.CrossAxisAlignment.START),
@@ -707,8 +863,9 @@ class RotaScreens:
             ))
             if len(same_service) > 1 and turn is same_service[-1]:
                 controls.append(ft.Container(
-                    warning(f"You have {len(same_service)} jobs at the same service. Please ask "
-                            "your church admin if you cannot do them all."),
+                    warning(f"{turn['child'] + ' has' if turn['child'] else 'You have'} "
+                            f"{len(same_service)} jobs at the same service. Please ask "
+                            "your church admin if that is too many."),
                     padding=16,
                 ))
         self.my_rota_view.controls = controls

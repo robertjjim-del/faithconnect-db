@@ -10,7 +10,7 @@ from church_screens import ChurchScreens
 from directory_screens import DirectoryScreens, heading
 from duplicate_screens import DuplicateScreens, duplicates_summary
 from member_screens import AMBER, BLUE, INK, MUTED, NAVY, MemberScreens, summary
-from rota_screens import PersonPicker, RotaScreens, services_summary
+from rota_screens import PersonPicker, RotaScreens, answers_summary, services_summary
 from serving_screens import ServingScreens, checks_summary, serving_summary
 
 # On Windows desktop / local preview use http://127.0.0.1:8000
@@ -170,6 +170,7 @@ def main(page: ft.Page):
     members_summary = ft.Text("", size=14, color=MUTED)
     requests_summary = ft.Text("", size=14, color=MUTED)
     rota_summary = ft.Text("", size=14, color=MUTED)
+    my_rota_summary = ft.Text("", size=14, color=MUTED)
     roles_summary = ft.Text("", size=14, color=MUTED)
     copies_summary = ft.Text("", size=14, color=MUTED)
     safeguarding_summary = ft.Text("", size=14, color=MUTED)
@@ -209,7 +210,10 @@ def main(page: ft.Page):
         page.floating_action_button = action
         page.scroll = ft.ScrollMode.AUTO if scroll else None
         page.padding = ft.Padding.all(24 if scroll else 0)
-        status_box.padding = ft.Padding.symmetric(horizontal=0 if scroll else 16)
+        side = 0 if scroll else 16
+        # A message leaves room for the floating button, which would cover it.
+        status_box.padding = ft.Padding.only(
+            left=side, right=170 if action else side, bottom=16 if action else 0)
         content.expand = not scroll
         set_status("")
 
@@ -237,11 +241,18 @@ def main(page: ft.Page):
         members_summary.value = "See who is registered"
         requests_summary.value = "Approve changes members ask for"
         rota_summary.value = "Plan who does what"
+        my_rota_summary.value, my_rota_summary.color = answers_summary([]), MUTED
         roles_summary.value = "Record who serves as what"
         safeguarding_summary.value = "Keep DBS and training up to date"
         copies_summary.value = "Find people entered twice"
         rota_summary.color = safeguarding_summary.color = copies_summary.color = MUTED
         show_screen(home_view, "FaithConnect")
+        turns = call_api("GET", "/my-rota")
+        if turns:
+            my_rota_summary.value = answers_summary(turns)
+            if my_rota_summary.value != answers_summary([]):
+                my_rota_summary.color = AMBER
+            page.update()
         if session["is_admin"] and members.load():
             members_summary.value = summary(members.members)
             if directory.load_requests():
@@ -697,7 +708,7 @@ def main(page: ft.Page):
             home_card(
                 ft.Icons.CALENDAR_TODAY,
                 "My rota",
-                ft.Text("See when you are serving", size=14, color=MUTED),
+                my_rota_summary,
                 in_background(rota.show_my_rota),
             ),
             *admin_items,

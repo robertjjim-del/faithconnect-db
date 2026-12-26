@@ -51,7 +51,8 @@ CREATE TABLE public.activitiesassignment (
     createdby uuid,
     lastupdateddate timestamp with time zone,
     lastupdatedby uuid,
-    enddate date
+    enddate date,
+    openunder18 boolean DEFAULT false NOT NULL
 );
 
 
@@ -87,7 +88,11 @@ CREATE TABLE public.activityassignment_individual (
     createddate timestamp with time zone DEFAULT now(),
     createdby uuid,
     lastupdateddate timestamp with time zone,
-    lastupdatedby uuid
+    lastupdatedby uuid,
+    isaccepted boolean,
+    answereddate timestamp with time zone,
+    answeredby uuid,
+    CONSTRAINT activityassignment_individual_answer_check CHECK (((isaccepted IS NULL) = (answereddate IS NULL)))
 );
 
 

@@ -9,7 +9,9 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_admin, require_member
 from app.core.logger import get_logger
 from app.db.session import get_db
-from app.schemas.rota import NewJob, NewService, RotaPerson, ServiceChange, StopJob
+from app.schemas.rota import (
+    Answer, JobChange, NewJob, NewService, RotaPerson, ServiceChange, StopJob,
+)
 from app.services import people, rota
 
 router = APIRouter(tags=["rota"])
@@ -23,15 +25,25 @@ Db = Annotated[Session, Depends(get_db)]
 # --- Members ---
 @router.get("/my-rota")
 def my_rota(member: Member, db: Db) -> list[dict[str, Any]]:
-    """The dates on which the member serves, from today on."""
+    """The dates on which the member and their children under 18 serve, from today on."""
     return rota.my_rota(db, member["tenant_id"], member["user_id"])
+
+
+@router.put("/my-rota/{job_id}/{party_id}/{day}")
+def answer(
+    job_id: int, party_id: int, day: date, said: Answer, member: Member, db: Db
+) -> list[dict[str, Any]]:
+    """Accept or decline a job for a child. Only a parent can do this."""
+    return rota.answer(
+        db, member["tenant_id"], member["user_id"], job_id, party_id, day, said.is_accepted
+    )
 
 
 # --- Admins ---
 @router.get("/admin/people")
-def people_to_choose(admin: Admin, db: Db) -> list[dict[str, Any]]:
-    """The adults who can be given a job or a role."""
-    return people.people_to_choose(db, admin["tenant_id"])
+def people_to_choose(admin: Admin, db: Db, under_18s: bool = False) -> list[dict[str, Any]]:
+    """The people who can be given a job or a role. Under 18s only for a job open to them."""
+    return people.people_to_choose(db, admin["tenant_id"], under_18s)
 
 
 @router.get("/admin/services")
@@ -76,6 +88,17 @@ def add_job(service_id: int, new: NewJob, admin: Admin, db: Db) -> dict[str, str
     return rota.add_job(
         db, admin["tenant_id"], admin["user_id"], service_id, new.activity_type_id
     )
+
+
+@router.put("/admin/jobs/{job_id}")
+def change_job(job_id: int, change: JobChange, admin: Admin, db: Db) -> dict[str, str]:
+    """Open a job to under 18s, or keep it for adults."""
+    saved = rota.change_job(
+        db, admin["tenant_id"], admin["user_id"], job_id, change.open_to_under_18s
+    )
+    logger.info("Job id=%s open_to_under_18s=%s by admin userid=%s",
+                job_id, change.open_to_under_18s, admin["user_id"])
+    return saved
 
 
 @router.post("/admin/jobs/{job_id}/stop")

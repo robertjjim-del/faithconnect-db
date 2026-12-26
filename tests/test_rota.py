@@ -66,7 +66,7 @@ def rota(church, db):  # noqa: F811
 def test_a_weekly_service_with_its_coming_dates(rota):
     rota.put("Joseph Fernandes", rota.job(1))
     rota.job(2)
-    jobs = [{"id": j["id"], "name": j["name"]} for j in rota.on()["jobs"]]
+    jobs = [{key: j[key] for key in ("id", "name", "open_to_under_18s")} for j in rota.on()["jobs"]]
     found = rota.admin("GET", "/admin/services")
     assert found["weekly"] == [{"id": rota.id, "name": "Sunday Worship", "start": "10:00",
                                 "end": "11:30", "day": f"{SOON:%A}", "first_date": str(SOON), "needs": jobs}]
@@ -276,7 +276,7 @@ def test_a_special_service_takes_place_only_on_its_dates(rota, church):  # noqa:
     rota.put("Joseph Fernandes", job, far)
     after = rota.admin("GET", "/admin/services")["special"]
     assert [(s["jobs"], s["to_fill"]) for s in after] == [(0, 0), (1, 0)]
-    assert [s["needs"] for s in after] == [[], [{"id": job, "name": "Welcome Team"}]]
+    assert [s["needs"] for s in after] == [[], [{"id": job, "name": "Welcome Team", "open_to_under_18s": False}]]
     assert [(t["date"], t["service"]) for t in church.joseph("GET", "/my-rota")] == [
         (str(far), "Christmas Service")]
     for other in (far - WEEK, far + WEEK):
@@ -339,3 +339,107 @@ def test_special_services_that_are_refused(rota, db):  # noqa: F811
     for method, end, body in (("PUT", "", {"start": "18:00", "end": "20:00"}), ("POST", "/stop", None),
                               ("POST", "/jobs", {"activity_type_id": 1})):
         assert "taken place" in rota.admin(method, f"/admin/services/{past}{end}", body, 409)
+
+
+@pytest.fixture
+def maria(rota, church):  # noqa: F811
+    """A child of Joseph, on a job that is open to under 18s."""
+    church.add(church.joseph, MARIA)
+
+    class Maria:
+        job = rota.job(2)
+        id = None
+
+        def open(self, is_open=True, expect=None):
+            return rota.admin(
+                "PUT", f"/admin/jobs/{self.job}", {"open_to_under_18s": is_open}, expect)
+
+        def put(self, day=SOON, job=None, expect=None):
+            return rota.admin("POST", f"/admin/jobs/{job or self.job}/people",
+                              {"party_id": self.id, "date": str(day)}, expect)
+
+        def answer(self, who, is_accepted, day=SOON, expect=None):
+            return who("PUT", f"/my-rota/{self.job}/{self.id}/{day}",
+                       {"is_accepted": is_accepted}, expect)
+
+        def on(self, day=SOON):
+            return next(p for j in rota.on(day)["jobs"] for p in j["people"]
+                        if p["party_id"] == self.id)
+
+    found = Maria()
+    found.id = next(p["party_id"] for p in rota.admin("GET", "/admin/people?under_18s=true")
+                    if p["name"] == "Maria Fernandes")
+    return found
+
+
+def test_a_child_can_only_do_a_job_that_is_open_to_them(rota, maria, db):  # noqa: F811
+    listed = {p["name"]: p["is_under_18"] for p in rota.admin("GET", "/admin/people?under_18s=true")}
+    assert listed["Maria Fernandes"] and not listed["Joseph Fernandes"]
+    assert "can't be chosen" in maria.put(expect=409)
+    maria.open()
+    maria.put()
+    assert rota.on()["jobs"][0]["open_to_under_18s"]
+    assert rota.admin("GET", "/admin/services")["weekly"][0]["needs"][0]["open_to_under_18s"]
+    assert "Maria Fernandes is under 18" in maria.open(False, 409)
+    # Another job of the same service is still for adults, and so are roles.
+    assert "can't be chosen" in maria.put(job=rota.job(16), expect=409)
+    assert "can't be chosen" in rota.admin("POST", "/admin/serving", {
+        "party_id": maria.id, "role_id": 1, "start": str(TODAY)}, 409)
+    rota.admin("DELETE", f"/admin/jobs/{maria.job}/people/{maria.id}/{SOON}")
+    maria.open(False)
+    assert "can't be chosen" in maria.put(expect=409)
+
+
+def test_a_parent_accepts_or_declines(rota, church, maria, db):  # noqa: F811
+    maria.open()
+    maria.put()
+    rota.put("Grace Okafor", maria.job)
+
+    def to_fill():
+        return rota.admin("GET", "/admin/services")["coming"][0]["to_fill"]
+
+    assert (maria.on()["answer"], maria.on()["parent_has_login"]) == ("waiting", True)
+    turn, = church.joseph("GET", "/my-rota")
+    assert (turn["child"], turn["answer"], turn["with"]) == ("Maria", "waiting", ["Grace Okafor"])
+    own, = church.grace("GET", "/my-rota")
+    assert (own["child"], own["answer"], own["with"]) == (None, None, ["Maria"])
+
+    # Only a parent can answer, not another member and not the admin.
+    for who in (church.grace, church.admin):
+        assert "Only a parent" in maria.answer(who, True, expect=404)
+    assert maria.answer(church.joseph, True)[0]["answer"] == "accepted"
+    assert maria.on()["answer"] == "accepted"
+    saved = db.execute(text(
+        "SELECT answeredby::text, answereddate IS NOT NULL FROM activityassignment_individual "
+        "WHERE partyid = :id"), {"id": maria.id}).one()
+    db.commit()
+    assert tuple(saved) == (church.joseph.id, True)
+
+    grace = rota.person("Grace Okafor")["party_id"]
+    rota.admin("DELETE", f"/admin/jobs/{maria.job}/people/{grace}/{SOON}")
+    assert to_fill() == 0
+    assert maria.answer(church.joseph, False)[0]["answer"] == "declined"
+    assert maria.on()["answer"] == "declined" and to_fill() == 1
+
+    assert "no longer" in maria.answer(church.joseph, True, SOON + WEEK, 404)
+    had_a_rota_last_week(db, rota, maria.job)
+    assert "past" in maria.answer(church.joseph, True, SOON - WEEK, 409)
+
+
+def test_a_child_without_a_parent_who_can_sign_in(rota, church, maria):  # noqa: F811
+    maria.open()
+    maria.put()
+    rota.admin("PATCH", f"/admin/members/{church.joseph.id}", {"status": "inactive"})
+    assert maria.on()["parent_has_login"] is False
+
+
+def test_children_need_an_adult_at_the_same_service(rota, church, maria):  # noqa: F811
+    assert not rota.on()["needs_adult"]  # Nobody is serving yet.
+    maria.open()
+    maria.put()
+    assert rota.on()["needs_adult"]
+    rota.put("Joseph Fernandes", rota.job(16))
+    assert not rota.on()["needs_adult"]
+    # The parent's own job and the child's are separate entries.
+    assert [(t["child"], t["job"]) for t in church.joseph("GET", "/my-rota")] == [
+        (None, "Sound Desk Operator"), ("Maria", "Welcome Team")]
