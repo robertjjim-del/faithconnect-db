@@ -1,6 +1,6 @@
 """The admin's screens that keep one record for each person.
 
-- Register member: before a login is created, the app shows who may be the same
+- Add a login: before a login is created, the app shows who may be the same
   person, and the admin decides.
 - Possible duplicates: people who may be entered twice. The admin compares them,
   and merges them or keeps them apart.
@@ -177,7 +177,7 @@ class DuplicateScreens:
         self.step_view.controls = controls
         self.show_screen(self.step_view, title, on_back=on_back)
 
-    # --- Register member ---
+    # --- Add a login ---
     def show_register(self, on_back, waiting: dict | None = None):
         """Open the form, or go on with a login that was waiting for a decision."""
         options = self.call_api("GET", "/register/options")
@@ -198,7 +198,7 @@ class DuplicateScreens:
         self._show_form()
 
     def _show_form(self, _e=None):
-        self.show_screen(self.register_view, "Register member", on_back=self.on_back)
+        self.show_screen(self.register_view, "Add a login", on_back=self.on_back)
 
     def _read_form(self) -> dict | None:
         first, last, email, mobile = (
@@ -251,7 +251,7 @@ class DuplicateScreens:
             "Please share the temporary password safely with the member."
         )
         if party_id is None:
-            self._step("Register member", [done_box(message)], self.on_back)
+            self._step("Add a login", [done_box(message)], self.on_back)
         else:
             self.show_person(party_id, self.on_back, message)
 
@@ -339,8 +339,8 @@ class DuplicateScreens:
             big(f"{match['name']} already has a login"),
             note(
                 f"They sign in with {match['username']}, so no new login was created. If they "
-                "can't sign in, check in Members that their account is active, and ask them to "
-                "tap Forgot Password."
+                "can't sign in, check in People with logins that their account is active, and "
+                "ask them to tap Forgot Password."
             ),
             primary_button("Done", self.in_background(self.on_back)),
         ], self._show_form)

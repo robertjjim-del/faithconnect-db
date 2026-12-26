@@ -201,10 +201,10 @@ Someone can be added to a family first and get a login later. So that they are n
 | Same or similar name only | Possible match, please check |
 | Another name, but the same mobile, email or address | May be family. Shown only while a login is created. |
 
-- **Register member** looks for a match before it creates a login. The admin connects the login to the person who is there, creates a new person, or decides later, which keeps the login in `userapp_request`.
+- **Add a login** looks for a match before it creates a login. The admin connects the login to the person who is there, creates a new person, or decides later, which keeps the login in `userapp_request`.
 - **Possible duplicates** lists people who may be entered twice. It is worked out each time, so it follows every change. "Different people" is remembered in `party_notduplicate`.
 - **Merging** keeps the older record. The family, roles, checks and rota move to it, and `party_merge` says who merged them. If both have a login, the admin chooses one and the other is deactivated. A merge can't be undone in the app, and it never shows more in the directory than was agreed.
-- **Invite to app**, on a person's record, creates a login that is connected from the start. People without a login are under **Members**, **No login**.
+- **Invite to app**, on a person's record, creates a login that is connected from the start. People without a login are under **People with logins**, **No login**.
 - Someone whose details were entered by others is asked to check them when they first sign in (`needsconfirming` in `party_directorychoice`). From then on, only they can change them.
 - The admin types a temporary password for each new member and shares it with them. To email new members a link to choose their own password instead, which works for 7 days, set `INVITE_BY_EMAIL=true` in `.env`, together with the mail settings under Password Reset.
 
@@ -213,7 +213,7 @@ Someone can be added to a family first and get a login later. So that they are n
 An admin turns on **Accept new sign-ups** under **Invite by QR code**, and shares the code on WhatsApp or on the church screen. It opens `/join/<code>` in the app, which says which church it is for. People enter their name, email, mobile and a password. They can sign in, with their email address as username, only after an admin approves them under **New sign-ups**. The routes are in `app/api/signups.py`, the rules in `app/services/signups.py`, and the screens in `mobile_app/signup_screens.py` (admins) and `mobile_app/join_screens.py` (the public page).
 
 - The app checks that the email address is written correctly and that its domain receives email. If `SMTP_HOST` is set, it also sends a 6-digit code, and nothing is stored until the person enters it. Without `SMTP_HOST` there is no code, and the admin sees **Email confirmed: No**.
-- Before approving, the admin is asked about everyone in the church with a similar name or the same mobile or email, as under **Register member**.
+- Before approving, the admin is asked about everyone in the church with a similar name or the same mobile or email, as under **Add a login**.
 - The page never says that an address has a login already. The owner is told by email, and the admin in the list.
 - Under 18s can't register. Everyone gets the "Member" role.
 - **Make a new code** stops the old one at once.

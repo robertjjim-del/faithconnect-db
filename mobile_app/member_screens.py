@@ -194,7 +194,7 @@ class MemberScreens:
             self.rows.controls = [self._person_row(p) for p in people] or [self._no_match()]
             return
         found = find_members(self.members, self.search.value or "", self.filter_name)
-        noun = "member" if len(found) == 1 else "members"
+        noun = "person" if len(found) == 1 else "people"
         self.count_text.value = f"{len(found)} {noun}, A to Z by surname"
         self.rows.controls = [self._row(m) for m in found] or [self._no_match()]
 
@@ -272,9 +272,9 @@ class MemberScreens:
         return ft.Container(
             content=ft.Column(
                 [
-                    ft.Text("No members match", size=17, weight=ft.FontWeight.W_500, color=INK),
+                    ft.Text("Nobody matches", size=17, weight=ft.FontWeight.W_500, color=INK),
                     ft.Text("Check the spelling or clear the filter.", size=15, color=MUTED),
-                    ft.OutlinedButton("Show all members", on_click=lambda _e: self._show_all()),
+                    ft.OutlinedButton("Show everyone", on_click=lambda _e: self._show_all()),
                 ],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=12,
@@ -386,7 +386,7 @@ class MemberScreens:
                     on_click=self._status_clicked,
                 ),
                 ft.Text(
-                    "Inactive members stay on the list but cannot sign in.",
+                    "Inactive people stay on the list but cannot sign in.",
                     size=14,
                     color=MUTED,
                 ),

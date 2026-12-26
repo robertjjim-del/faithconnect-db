@@ -278,10 +278,10 @@ def main(page: ft.Page):
     def show_members(_e=None):
         show_screen(
             members.list_view,
-            "Members",
+            "People with logins",
             on_back=show_home,
             action=ft.FloatingActionButton(
-                content="Register member",
+                content="Add a login",
                 icon=ft.Icons.ADD,
                 bgcolor=BLUE,
                 foreground_color=ft.Colors.WHITE,
@@ -295,7 +295,7 @@ def main(page: ft.Page):
             page.update()
 
     def show_member_details(_e=None):
-        show_screen(members.details_view, "Member details", on_back=show_members)
+        show_screen(members.details_view, "Person details", on_back=show_members)
 
     def show_directory(_e=None, name: str = ""):
         directory.is_admin = session["is_admin"]

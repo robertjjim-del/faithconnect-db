@@ -293,7 +293,7 @@ class HomeScreen:
                      ft.Text(name, size=15, color=INK, weight=ft.FontWeight.W_600)],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
-                height=104, padding=14, expand=True, bgcolor=ft.Colors.WHITE, border_radius=12,
+                height=128, padding=14, expand=True, bgcolor=ft.Colors.WHITE, border_radius=12,
                 border=ft.Border.all(1, LINE), ink=True, on_click=self.open_screen[key],
             )
 

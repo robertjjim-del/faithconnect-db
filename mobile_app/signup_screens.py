@@ -340,7 +340,8 @@ class SignupScreens:
                 "What they entered is deleted. They can register again while the code is on.",
                 self.in_background(decline), yes="Decline",
             ),
-            note("New members get the Member role. You can change it later under Members."),
+            note("New members get the Member role. You can change it later under People with "
+                 "logins."),
         ]
         self.step_view.controls = controls
         self.show_screen(self.step_view, "Approve sign-up",
