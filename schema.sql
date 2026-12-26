@@ -52,7 +52,8 @@ CREATE TABLE public.activitiesassignment (
     lastupdateddate timestamp with time zone,
     lastupdatedby uuid,
     enddate date,
-    openunder18 boolean DEFAULT false NOT NULL
+    openunder18 boolean DEFAULT false NOT NULL,
+    opentovolunteers boolean DEFAULT false NOT NULL
 );
 
 
@@ -92,7 +93,9 @@ CREATE TABLE public.activityassignment_individual (
     isaccepted boolean,
     answereddate timestamp with time zone,
     answeredby uuid,
-    CONSTRAINT activityassignment_individual_answer_check CHECK (((isaccepted IS NULL) = (answereddate IS NULL)))
+    declinenote character varying(300),
+    CONSTRAINT activityassignment_individual_answer_check CHECK (((isaccepted IS NULL) = (answereddate IS NULL))),
+    CONSTRAINT activityassignment_individual_note_check CHECK (((declinenote IS NULL) OR (isaccepted IS FALSE)))
 );
 
 
@@ -101,6 +104,30 @@ CREATE TABLE public.activityassignment_individual (
 --
 
 COMMENT ON TABLE public.activityassignment_individual IS 'Individual assignments to specific activity assignment records on a given date.';
+
+
+--
+-- Name: activityassignment_offer; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.activityassignment_offer (
+    activitiesassignmentid integer NOT NULL,
+    partyid integer NOT NULL,
+    assignmentdate date NOT NULL,
+    offernote character varying(300),
+    isapproved boolean,
+    createddate timestamp with time zone DEFAULT now(),
+    createdby uuid,
+    lastupdateddate timestamp with time zone,
+    lastupdatedby uuid
+);
+
+
+--
+-- Name: TABLE activityassignment_offer; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.activityassignment_offer IS 'Offers by members to do a job on a given date, and the answer of an admin.';
 
 
 --
@@ -1124,6 +1151,14 @@ ALTER TABLE ONLY public.activityassignment_individual
 
 
 --
+-- Name: activityassignment_offer activityassignment_offer_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.activityassignment_offer
+    ADD CONSTRAINT activityassignment_offer_pkey PRIMARY KEY (activitiesassignmentid, partyid, assignmentdate);
+
+
+--
 -- Name: address address_addressid_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1553,6 +1588,22 @@ ALTER TABLE ONLY public.activityassignment_individual
 
 
 --
+-- Name: activityassignment_offer activityassignment_offer_activitiesassignmentid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.activityassignment_offer
+    ADD CONSTRAINT activityassignment_offer_activitiesassignmentid_fkey FOREIGN KEY (activitiesassignmentid) REFERENCES public.activitiesassignment(activitiesassignmentid) ON UPDATE RESTRICT ON DELETE CASCADE;
+
+
+--
+-- Name: activityassignment_offer activityassignment_offer_partyid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.activityassignment_offer
+    ADD CONSTRAINT activityassignment_offer_partyid_fkey FOREIGN KEY (partyid) REFERENCES public.party(partyid) ON UPDATE RESTRICT ON DELETE CASCADE;
+
+
+--
 -- Name: address address_partyid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1915,6 +1966,12 @@ ALTER TABLE public.activitiesassignment ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.activityassignment_individual ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: activityassignment_offer; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.activityassignment_offer ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: address; Type: ROW SECURITY; Schema: public; Owner: -

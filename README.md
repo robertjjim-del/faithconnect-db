@@ -153,6 +153,7 @@ erDiagram
 | Services & Rota | `partyserviceschedule` | Schedule entries linking a service to days of the week and time slots, with optional first and last dates. Special services have one date and can have their own name. |
 | Services & Rota | `activitiesassignment` | Planned activity slots tied to a party, service, and service schedule, with an optional last date. |
 | Services & Rota | `activityassignment_individual` | Individual assignments to an activity slot on a specific `assignmentdate`. |
+| Services & Rota | `activityassignment_offer` | Offers by members to do an activity slot on a specific `assignmentdate`, and the answer of an admin. |
 | Services & Rota | `ref_servicetype` | Lookup of service types (Sunday Worship, Daily Prayer, Youth Service, Bible Study, Festival Service). |
 | Services & Rota | `ref_dayofweek` | Lookup of days of the week (Monday through Sunday). |
 | Services & Rota | `ref_timeslot` | Lookup of recurring time slots (`starttime`, `endtime`, `timeslotlabel`). |
@@ -209,17 +210,20 @@ Someone can be added to a family first and get a login later. So that they are n
 
 ## Services and Rotas
 
-Admins open **Services and rota** to add services, the jobs each one needs, and who does each job on which date. Members see their own dates in **My rota**. The routes are in `app/api/rota.py`, the rules in `app/services/rota.py` and the screens in `mobile_app/rota_screens.py`.
+Admins open **Services and rota** to add services, the jobs each one needs, and who does each job on which date. Members see their own dates in **My rota**, and everyone's in **Services**. The routes are in `app/api/rota.py` and the rules in `app/services/rota.py` and `app/services/volunteering.py`. The screens for admins are in `mobile_app/rota_screens.py` and `mobile_app/services_page.py`, and those for members in `mobile_app/member_rota.py`.
 
 - `startdate` and `enddate` in `partyserviceschedule`, and `enddate` in `activitiesassignment`, say when a service or job starts and stops. Stopping one keeps its past rotas, and a rota from the past can't be changed.
 - A service repeats every week, or is special (`isspecial`) and takes place once, on its `startdate`. Choosing several dates adds a special service for each one, with its own times and rota.
 - `servicename` is a name of the church's own, such as Christmas Service. If it is empty, the name comes from `ref_servicetype`.
 - An end that is earlier than the start is on the next day, such as 23:00 to 00:15.
-- The Services page is in `mobile_app/services_page.py`. From 900 pixels wide it shows seven days side by side and the jobs beside the list. The same service at the same time on several days is one entry there, and **Edit jobs** changes all its days.
+- Admins and members have the same calendar, by week or by month, in `mobile_app/service_calendar.py`. From 900 pixels wide it shows seven days side by side, with the rota of the chosen service under it. For admins the same service at the same time on several days is one entry in the list of services, and **Edit jobs** changes all its days.
 - The calendar and the time picker are in `mobile_app/calendar_fields.py`. A time that is not in `ref_timeslot` is added when an admin enters it.
 - People waiting for approval can't be chosen. Someone with two jobs at one service gets a warning.
 - Under 18s, with or without a login, can be chosen only for a job an admin has opened to them (`openunder18` in `activitiesassignment`), on **Choose person**, in the job's menu or in **Edit jobs**. They can't be given a role. The app does not know which jobs need a DBS check, so the admin decides.
 - A parent linked by "Child Of" sees the child's jobs in **My rota** and accepts or declines each one (`isaccepted`, `answereddate` and `answeredby` in `activityassignment_individual`). They can change it until the day. A declined job counts as not filled. If no parent has a login, the rota tells the admin to ask them.
+- Adults can say in the app that they can't do a job. They have to give a reason (`declinenote`), and so do parents. A declined job waits under **Needs your answer** on the admins' Services page until an admin chooses someone else or takes the person off. The home screen counts what waits. No email is sent.
+- Members can offer to do a job that nobody does, if an admin opened it with **Volunteers** in **Edit jobs** (`opentovolunteers` in `activitiesassignment`). A new job is closed. An offer is a row in `activityassignment_offer`, and the member is on the rota only once an admin approves it. Someone under 18 can't offer.
+- Members see the full names of adults who serve, and only the first name of someone under 18. Only admins see who declined or offered, and the messages.
 - The rota warns when only under 18s are serving at a service. Someone whose age was never recorded counts as an adult.
 - Members see the names of people doing the same job on the same date, including people who are not in the directory, but no contact details.
 

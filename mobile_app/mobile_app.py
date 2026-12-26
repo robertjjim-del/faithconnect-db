@@ -9,8 +9,10 @@ import httpx
 from church_screens import ChurchScreens
 from directory_screens import DirectoryScreens, heading
 from duplicate_screens import DuplicateScreens, duplicates_summary
+from member_rota import MemberRota, answers_summary
 from member_screens import AMBER, BLUE, INK, MUTED, NAVY, MemberScreens, summary
-from rota_screens import PersonPicker, RotaScreens, answers_summary, services_summary
+from rota_screens import PersonPicker, RotaScreens, services_summary
+from services_page import answers_in_words
 from serving_screens import ServingScreens, checks_summary, serving_summary
 
 # On Windows desktop / local preview use http://127.0.0.1:8000
@@ -171,6 +173,12 @@ def main(page: ft.Page):
     requests_summary = ft.Text("", size=14, color=MUTED)
     rota_summary = ft.Text("", size=14, color=MUTED)
     my_rota_summary = ft.Text("", size=14, color=MUTED)
+    # How many answers wait for an admin.
+    rota_badge = ft.Container(
+        ft.Text("", size=14, color=ft.Colors.WHITE, weight=ft.FontWeight.BOLD),
+        height=28, padding=ft.Padding.symmetric(horizontal=10), bgcolor=AMBER,
+        border_radius=14, alignment=ft.Alignment.CENTER, visible=False,
+    )
     roles_summary = ft.Text("", size=14, color=MUTED)
     copies_summary = ft.Text("", size=14, color=MUTED)
     safeguarding_summary = ft.Text("", size=14, color=MUTED)
@@ -191,7 +199,7 @@ def main(page: ft.Page):
         """
         for screen in (auth_section, reset_view, home_view,
                        members.list_view, members.details_view, *directory.views,
-                       picker.view, *rota.views, *church.views, *serving.views, *duplicates.views):
+                       picker.view, *rota.views, *my_rota.views, *church.views, *serving.views, *duplicates.views):
             screen.visible = screen is view
         app_name.visible = title is None
         page.appbar = ft.AppBar(
@@ -238,6 +246,9 @@ def main(page: ft.Page):
         welcome_user_text.value = session["labels"]["person"]
         for item in admin_items:
             item.visible = session["is_admin"]
+        # Admins have the same calendar in "Services and rota".
+        services_card.visible = not session["is_admin"]
+        rota_badge.visible = False
         members_summary.value = "See who is registered"
         requests_summary.value = "Approve changes members ask for"
         rota_summary.value = "Plan who does what"
@@ -259,10 +270,12 @@ def main(page: ft.Page):
                 requests_summary.value = directory.requests_summary()
             found = call_api("GET", "/admin/home")
             if found:
-                rota_summary.value = services_summary(found["coming"])
+                answers = found["answers"]
+                rota_summary.value = answers_in_words(answers) or services_summary(found["coming"])
                 rota_summary.color = (
-                    AMBER if any(s["to_fill"] for s in found["coming"]) else MUTED
+                    AMBER if answers or any(s["to_fill"] for s in found["coming"]) else MUTED
                 )
+                rota_badge.visible, rota_badge.content.value = bool(answers), str(len(answers))
                 roles_summary.value = serving_summary(found["serving"])
                 safeguarding_summary.value = checks_summary(found["checks"])
                 safeguarding_summary.color = AMBER if found["checks"] else MUTED
@@ -393,6 +406,7 @@ def main(page: ft.Page):
     )
     picker = PersonPicker(page, call_api, in_background, show_screen)
     rota = RotaScreens(page, call_api, in_background, show_screen, show_home, picker)
+    my_rota = MemberRota(page, call_api, in_background, show_screen, show_home)
     church = ChurchScreens(page, call_api, in_background, show_screen, show_home)
     serving = ServingScreens(page, call_api, in_background, show_screen, show_home, picker)
     duplicates = DuplicateScreens(page, call_api, in_background, show_screen, show_home)
@@ -404,7 +418,7 @@ def main(page: ft.Page):
         session["is_admin"] = False
         session["labels"] = {"welcome": "", "person": ""}
         members.clear()
-        for screens in (directory, picker, rota, church, serving, duplicates):
+        for screens in (directory, picker, rota, my_rota, church, serving, duplicates):
             screens.clear()
         login_password.value = ""
         show_login()
@@ -618,7 +632,7 @@ def main(page: ft.Page):
         visible=False,
     )
 
-    def home_card(icon, title: str, subtitle: ft.Text, on_click) -> ft.Container:
+    def home_card(icon, title: str, subtitle: ft.Text, on_click, badge=None) -> ft.Container:
         return ft.Container(
             content=ft.Row(
                 [
@@ -628,6 +642,7 @@ def main(page: ft.Page):
                         spacing=2,
                         expand=True,
                     ),
+                    *([badge] if badge else []),
                     ft.Icon(ft.Icons.CHEVRON_RIGHT, size=20, color=MUTED),
                 ],
                 spacing=16,
@@ -655,6 +670,11 @@ def main(page: ft.Page):
         ft.Text("Create a sign-in for someone new", size=14, color=MUTED),
         in_background(lambda _e: duplicates.show_register(on_back=show_home)),
     )
+    services_card = home_card(
+        ft.Icons.CALENDAR_MONTH, "Services",
+        ft.Text("See who is serving, or volunteer", size=14, color=MUTED),
+        in_background(my_rota.show_services),
+    )
     # Only admins see these, from the heading down.
     admin_items = [
         ft.Container(heading("For admins"), padding=ft.Padding.only(top=8)),
@@ -663,7 +683,7 @@ def main(page: ft.Page):
         duplicates_card,
         home_card(
             ft.Icons.CALENDAR_TODAY, "Services and rota", rota_summary,
-            in_background(rota.show_services),
+            in_background(rota.show_services), badge=rota_badge,
         ),
         home_card(
             ft.Icons.PERSON_OUTLINE, "Roles", roles_summary, in_background(serving.show_roles)
@@ -709,8 +729,9 @@ def main(page: ft.Page):
                 ft.Icons.CALENDAR_TODAY,
                 "My rota",
                 my_rota_summary,
-                in_background(rota.show_my_rota),
+                in_background(my_rota.show_my_rota),
             ),
+            services_card,
             *admin_items,
             ft.Container(height=8),
             ft.OutlinedButton("Log out", icon=ft.Icons.LOGOUT, height=48, on_click=in_background(handle_logout)),
@@ -733,6 +754,7 @@ def main(page: ft.Page):
             *directory.views,
             picker.view,
             *rota.views,
+            *my_rota.views,
             *church.views,
             *serving.views,
             *duplicates.views,
@@ -740,7 +762,12 @@ def main(page: ft.Page):
         ],
         spacing=14,
     )
-    page.on_resize = rota.resized
+
+    def resized(_e=None):
+        rota.resized()
+        my_rota.resized()
+
+    page.on_resize = resized
     page.add(content)
     if reset_token_from_route(page.route) is None:
         show_login()

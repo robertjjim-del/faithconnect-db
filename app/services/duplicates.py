@@ -742,24 +742,24 @@ def _move_roles(db: Session, keep: int, drop: int, by: str) -> None:
 
 def _move_rota(db: Session, keep: int, drop: int, by: str) -> None:
     params = {"keep": keep, "drop": drop, "by": by}
-    # The same job on the same date is kept once.
-    db.execute(
-        text(
-            "DELETE FROM public.activityassignment_individual d "
-            "USING public.activityassignment_individual k "
-            "WHERE d.partyid = :drop AND k.partyid = :keep "
-            "AND k.activitiesassignmentid = d.activitiesassignmentid "
-            "AND k.assignmentdate = d.assignmentdate"
-        ),
-        params,
-    )
-    db.execute(
-        text(
-            "UPDATE public.activityassignment_individual SET partyid = :keep, "
-            "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) WHERE partyid = :drop"
-        ),
-        params,
-    )
+    for table in ("activityassignment_individual", "activityassignment_offer"):
+        # The same job on the same date is kept once.
+        db.execute(
+            text(
+                f"DELETE FROM public.{table} d USING public.{table} k "
+                "WHERE d.partyid = :drop AND k.partyid = :keep "
+                "AND k.activitiesassignmentid = d.activitiesassignmentid "
+                "AND k.assignmentdate = d.assignmentdate"
+            ),
+            params,
+        )
+        db.execute(
+            text(
+                f"UPDATE public.{table} SET partyid = :keep, "
+                "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) WHERE partyid = :drop"
+            ),
+            params,
+        )
 
 
 def _choice(db: Session, party_id: int) -> dict[str, Any] | None:
