@@ -1,7 +1,7 @@
 -- Decline and volunteer: why someone can't do a job, which jobs members can offer to do,
 -- and their offers.
 --
--- Not applied to the live database yet.
+-- Applied to the live database on 2026-12-26.
 -- Run it after 2026-12-25_children_on_rota.sql, and before the app that needs it.
 -- To undo it, run 2026-12-26_decline_and_volunteer_undo.sql.
 --
