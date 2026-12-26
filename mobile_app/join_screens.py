@@ -86,11 +86,13 @@ class JoinScreens:
                             weight=ft.FontWeight.W_500),
                 ], spacing=0, expand=True),
             ], spacing=14), bgcolor=NAVY, padding=ft.Padding.symmetric(horizontal=24, vertical=14)),
-            ft.Row([ft.Container(
+            # On a screen narrower than 480 the outer container makes it as wide as the screen.
+            # Do not use `page.width` here: a phone can report a wrong size for a moment.
+            ft.Container(ft.Container(
                 ft.Column(list(controls), spacing=16,
                           horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
-                padding=24, width=min(self.page.width or 480, 480),
-            )], alignment=ft.MainAxisAlignment.CENTER),
+                padding=24, width=480,
+            ), alignment=ft.Alignment.TOP_CENTER),
         ]
         self.show_screen(self.view, bare=True)
 
