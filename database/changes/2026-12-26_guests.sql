@@ -1,6 +1,6 @@
 -- Guests: speakers and others from outside the church who do a job on a date.
 --
--- NOT applied to the live database yet.
+-- Applied to the live database on 2026-12-26. Do not run it again.
 -- Run it after 2026-12-26_decline_and_volunteer.sql, and before the app that needs it.
 -- To undo it, run 2026-12-26_guests_undo.sql.
 --
