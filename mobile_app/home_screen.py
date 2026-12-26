@@ -102,7 +102,8 @@ class HomeScreen:
             found |= {"services": len(self.admin["answers"]),
                       "requests": len(self.admin["requests"]),
                       "checks": len(self.admin["checks"]),
-                      "duplicates": self.admin["duplicates"]}
+                      "duplicates": self.admin["duplicates"],
+                      "signups": self.admin["signups"]}
         return found
 
     def resized(self):
@@ -191,7 +192,7 @@ class HomeScreen:
             return [self._week(), self._columns(
                 [self._needs()], [*self._children(), self._to_fill(), *mine])]
         return [self._needs(), *self._children(), self._to_fill(), *mine,
-                self._tiles("members", "register")]
+                self._tiles("members", "register", "invite")]
 
     # --- For everyone ---
     def _next(self) -> list[ft.Control]:
@@ -258,7 +259,7 @@ class HomeScreen:
                      ft.Text(name, size=15, color=INK, weight=ft.FontWeight.W_600)],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
-                height=92, padding=14, expand=True, bgcolor=ft.Colors.WHITE, border_radius=12,
+                height=104, padding=14, expand=True, bgcolor=ft.Colors.WHITE, border_radius=12,
                 border=ft.Border.all(1, LINE), ink=True, on_click=self.open_screen[key],
             )
 
@@ -357,7 +358,13 @@ class HomeScreen:
                 ft.Icons.MERGE_TYPE, PALE_BLUE, DARK_BLUE, "Possible duplicates",
                 duplicates_summary(found["duplicates"]),
                 line_button("Compare them", self.open_screen["duplicates"])))
-        count = len(answers) + len(requests) + len(checks) + found["duplicates"]
+        if found["signups"]:
+            rows.insert(0, icon_row(
+                ft.Icons.GROUP_ADD_OUTLINED, PALE_BLUE, DARK_BLUE, "New sign-ups",
+                f"{found['signups']} registered with your QR code",
+                line_button("Look at sign-ups", self.open_screen["signups"])))
+        count = (len(answers) + len(requests) + len(checks) + found["duplicates"]
+                 + found["signups"])
         if count:
             return waiting_panel("Needs you", count, rows)
         return panel(ft.Row([

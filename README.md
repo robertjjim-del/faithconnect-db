@@ -127,10 +127,10 @@ erDiagram
 
 | Domain | Table | Purpose |
 | :--- | :--- | :--- |
-| Tenant & Access | `tenant` | Top-level tenants (`tenantid`, `tenantname`, `createddate`, `slug`, `logo_url`, `statusid`). |
+| Tenant & Access | `tenant` | Top-level tenants (`tenantid`, `tenantname`, `createddate`, `slug`, `logo_url`, `statusid`), and the church's sign-up code (`joincode`, `joinopen`). |
 | Tenant & Access | `user_tenants` | Links `userapp` accounts to `tenant` records with a role from `ref_role`. |
 | Tenant & Access | `userapp` | System user accounts (`userid`, `username`, `status`, login/create timestamps). |
-| Tenant & Access | `userapp_request` | Logins an admin has not decided about yet, because the person may be in the church already. |
+| Tenant & Access | `userapp_request` | Logins an admin has not decided about yet, because the person may be in the church already, and people who registered with the church's QR code. Those have a hashed `password` and `emailconfirmed`. |
 | Tenant & Access | `password_reset_tokens` | Hashed, expiring password-reset tokens per `userapp` account. |
 | Tenant & Access | `userpartymapping` | Links `userapp` accounts to `party` records, with a role from `ref_role`. |
 | Party & Faith | `party` | Core organizations, faith bodies, trusts, charities, and individuals. |
@@ -207,6 +207,18 @@ Someone can be added to a family first and get a login later. So that they are n
 - **Invite to app**, on a person's record, creates a login that is connected from the start. People without a login are under **Members**, **No login**.
 - Someone whose details were entered by others is asked to check them when they first sign in (`needsconfirming` in `party_directorychoice`). From then on, only they can change them.
 - The admin types a temporary password for each new member and shares it with them. To email new members a link to choose their own password instead, which works for 7 days, set `INVITE_BY_EMAIL=true` in `.env`, together with the mail settings under Password Reset.
+
+## Register by QR Code
+
+An admin turns on **Accept new sign-ups** under **Invite by QR code**, and shares the code on WhatsApp or on the church screen. It opens `/join/<code>` in the app, which says which church it is for. People enter their name, email, mobile and a password. They can sign in, with their email address as username, only after an admin approves them under **New sign-ups**. The routes are in `app/api/signups.py`, the rules in `app/services/signups.py`, and the screens in `mobile_app/signup_screens.py` (admins) and `mobile_app/join_screens.py` (the public page).
+
+- The app checks that the email address is written correctly and that its domain receives email. If `SMTP_HOST` is set, it also sends a 6-digit code, and nothing is stored until the person enters it. Without `SMTP_HOST` there is no code, and the admin sees **Email confirmed: No**.
+- Before approving, the admin is asked about everyone in the church with a similar name or the same mobile or email, as under **Register member**.
+- The page never says that an address has a login already. The owner is told by email, and the admin in the list.
+- Under 18s can't register. Everyone gets the "Member" role.
+- **Make a new code** stops the old one at once.
+- The code holds the address the admin has open. A code made at `localhost` works only on that computer, so open the app at an address phones can reach first.
+- `APP_URL` is the address of the app that is used in the emails. On Render it is not needed.
 
 ## Services and Rotas
 

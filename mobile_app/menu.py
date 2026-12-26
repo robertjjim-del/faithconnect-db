@@ -20,6 +20,8 @@ ITEMS = {
     "more": ("More", ft.Icons.MENU),
     "members": ("Members", ft.Icons.PEOPLE_OUTLINE),
     "register": ("Register member", ft.Icons.PERSON_ADD_ALT),
+    "invite": ("Invite by QR code", ft.Icons.QR_CODE_2),
+    "signups": ("New sign-ups", ft.Icons.GROUP_ADD_OUTLINED),
     "requests": ("Family requests", ft.Icons.HOW_TO_REG),
     "checks": ("Safeguarding checks", ft.Icons.VERIFIED_USER_OUTLINED),
     "roles": ("Roles", ft.Icons.STAR_BORDER),
@@ -32,7 +34,8 @@ ITEMS = {
 BAR = ("home", "services", "rota", "family_rota", "more")
 # At the top on a computer. On a phone the bar has no room for the directory.
 TOP = ("home", "services", "rota", "family_rota", "directory")
-FOR_ADMINS = ("members", "register", "requests", "checks", "roles", "duplicates", "church")
+FOR_ADMINS = ("members", "register", "invite", "signups", "requests", "checks", "roles",
+              "duplicates", "church")
 ABOUT_YOU = ("family", "listing", "logout")
 
 

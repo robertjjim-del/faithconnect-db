@@ -240,9 +240,24 @@ def matches_for_new(db: Session, tenant_id: str, new: Identity) -> list[dict[str
     This includes people with another name but the same contact detail, who are
     probably family.
     """
+    return matches_for_many(db, tenant_id, [new])[0]
+
+
+def matches_for_many(
+    db: Session, tenant_id: str, everyone: list[Identity]
+) -> list[list[dict[str, Any]]]:
+    """`matches_for_new` for several people, reading the church only once."""
+    if not everyone:
+        return []
     people = _people(db, tenant_id)
     links = directory._links(db, tenant_id)
     names = {p.party_id: p.identity.name for p in people if p.party_id}
+    return [_matches(new, people, links, names) for new in everyone]
+
+
+def _matches(
+    new: Identity, people: list[Person], links: list[dict[str, Any]], names: dict[int, str]
+) -> list[dict[str, Any]]:
     found = []
     for person in people:
         match = matching.compare(new, person.identity)
@@ -260,11 +275,13 @@ def matches_for_new(db: Session, tenant_id: str, new: Identity) -> list[dict[str
 # Logins that wait for a decision
 # ==============================================================================
 def _login_requests(db: Session, tenant_id: str) -> list[Any]:
+    """Those an admin entered. People who registered themselves are in `signups.py`."""
     return db.execute(
         text(
             "SELECT requestid AS request_id, username, firstname, lastname, mobile, "
             "createddate AS asked_on FROM public.userapp_request "
-            "WHERE tenantid = CAST(:tenant_id AS uuid) ORDER BY createddate, requestid"
+            "WHERE tenantid = CAST(:tenant_id AS uuid) AND password IS NULL "
+            "ORDER BY createddate, requestid"
         ),
         {"tenant_id": tenant_id},
     ).mappings().all()
@@ -498,6 +515,18 @@ def connect_login(
     if mobile and directory._details(db, party_id)["mobile"] is None:
         directory.save_contact(db, party_id, "Mobile", None, mobile, by)
     _ask_to_confirm(db, party_id, by)
+
+
+def ask_new_member_to_confirm(db: Session, party_id: int, by: str) -> None:
+    """Show "Check your details" to someone new when they first sign in. They are not listed."""
+    db.execute(
+        text(
+            "INSERT INTO public.party_directorychoice "
+            "(partyid, needsconfirming, recordedby_userid, createdby) "
+            "VALUES (:id, true, CAST(:by AS uuid), CAST(:by AS uuid))"
+        ),
+        {"id": party_id, "by": by},
+    )
 
 
 def _ask_to_confirm(db: Session, party_id: int, by: str) -> None:

@@ -994,7 +994,10 @@ CREATE TABLE public.tenant (
     statusid integer DEFAULT 1 NOT NULL,
     createdby uuid,
     lastupdateddate timestamp with time zone,
-    lastupdatedby uuid
+    lastupdatedby uuid,
+    joincode text,
+    joinopen boolean DEFAULT false NOT NULL,
+    CONSTRAINT tenant_joinopen_check CHECK (((NOT joinopen) OR (joincode IS NOT NULL)))
 );
 
 
@@ -1088,7 +1091,10 @@ CREATE TABLE public.userapp_request (
     createddate timestamp with time zone DEFAULT now(),
     createdby uuid,
     lastupdateddate timestamp with time zone,
-    lastupdatedby uuid
+    lastupdatedby uuid,
+    password text,
+    emailconfirmed boolean,
+    CONSTRAINT userapp_request_signup_check CHECK (((password IS NULL) = (emailconfirmed IS NULL)))
 );
 
 
@@ -1469,6 +1475,14 @@ ALTER TABLE ONLY public.religious_denomination
 
 ALTER TABLE ONLY public.state_lookup
     ADD CONSTRAINT state_lookup_pkey PRIMARY KEY (statecode, countrycode);
+
+
+--
+-- Name: tenant tenant_joincode_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant
+    ADD CONSTRAINT tenant_joincode_key UNIQUE (joincode);
 
 
 --

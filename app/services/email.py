@@ -57,6 +57,17 @@ def can_send_email() -> bool:
     return bool((os.getenv("SMTP_HOST") or "").strip()) or not os.getenv("RENDER")
 
 
+def has_mail_server() -> bool:
+    """Whether an email really reaches someone. On your own computer it may not."""
+    return bool((os.getenv("SMTP_HOST") or "").strip())
+
+
+def app_url() -> str | None:
+    """The app's own web address, if it is known. Render sets RENDER_EXTERNAL_URL."""
+    url = os.getenv("APP_URL") or os.getenv("RENDER_EXTERNAL_URL") or ""
+    return url.strip().rstrip("/") or None
+
+
 def invites_by_email() -> bool:
     """Whether new members get a link to choose their password.
 
@@ -109,6 +120,46 @@ def send_invite_email(to_email: str, link: str, church: str, days: int) -> None:
         "You will then check your details, and choose what other members can see.\n\n"
         "If you did not expect this, please ask your church, or ignore this email.",
         link,
+    )
+
+
+def send_join_number_email(to_email: str, church: str, number: str, minutes: int) -> None:
+    """Send the number that proves that an email address belongs to whoever registers."""
+    _send(
+        to_email,
+        f"{number} is your FaithConnect code",
+        f"Your code to register with {church} is:\n\n{number}\n\n"
+        f"Enter it on the page where you registered. It works for {minutes} minutes.\n\n"
+        "If you did not register, you can safely ignore this email.",
+        "(a code to register)",
+    )
+
+
+def send_known_login_email(to_email: str, church: str) -> None:
+    """Sent in place of the number, so that the page itself does not give a login away."""
+    _send(
+        to_email,
+        "You already have a FaithConnect login",
+        f"Someone registered with {church} using this email address, which already has a "
+        "FaithConnect login. So you do not need to register again.\n\n"
+        "Open the app and sign in with this email address. If you forgot your password, tap "
+        "Forgot Password. If you can't get in, please ask your church admin.\n\n"
+        "If this was not you, you can safely ignore this email.",
+        "(already has a login)",
+    )
+
+
+def send_approved_email(to_email: str, church: str) -> None:
+    """Tell someone who registered that they can sign in."""
+    where = app_url()
+    _send(
+        to_email,
+        f"You can now sign in to {' '.join(church.split())}",
+        f"{church} approved your registration.\n\n"
+        + (f"Sign in here:\n{where}\n\n" if where else "Open the app to sign in.\n\n")
+        + "Use this email address and the password you chose when you registered. You will then "
+        "check your details, and choose what other members can see.",
+        "(registration approved)",
     )
 
 

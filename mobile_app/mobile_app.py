@@ -11,6 +11,7 @@ from church_screens import ChurchScreens
 from directory_screens import DirectoryScreens
 from duplicate_screens import DuplicateScreens
 from home_screen import HomeScreen
+from join_screens import JoinScreens, code_from_route
 from member_rota import MemberRota
 from member_screens import BLUE, INK, MUTED, NAVY, MemberScreens
 from menu import BAR, Menu
@@ -18,6 +19,7 @@ from my_rota import state_of
 from rota_screens import PersonPicker, RotaScreens
 from service_parts import WIDE
 from serving_screens import ServingScreens
+from signup_screens import SignupScreens
 
 # On Windows desktop / local preview use http://127.0.0.1:8000
 # On a real phone on the same Wi-Fi, use http://<YOUR-PC-IP>:8000
@@ -163,16 +165,17 @@ def main(page: ft.Page):
         status_text.color = color
         page.update()
 
-    def show_screen(view, title=None, on_back=None, action=None, scroll=True):
+    def show_screen(view, title=None, on_back=None, action=None, scroll=True, bare=False):
         """Show one screen and hide the others.
 
         `title` adds the menu and the heading, `on_back` a back arrow and `action`
-        a floating button. Use `scroll=False` for a screen that scrolls by itself.
+        a floating button. Use `scroll=False` for a screen that scrolls by itself,
+        and `bare` for one that fills the window, without the app's name and margins.
         """
         for screen in content.controls:
             screen.visible = screen is view or screen is status_box
-        app_name.visible = title is None
-        shown.update(title=title, on_back=on_back, action=action, scroll=scroll)
+        app_name.visible = title is None and not bare
+        shown.update(title=title, on_back=on_back, action=action, scroll=scroll, bare=bare)
         dress()
         set_status("")
 
@@ -216,8 +219,8 @@ def main(page: ft.Page):
         # A list of details as wide as a computer screen is hard to read.
         content.width = 760 if scroll and title and is_wide else None
         area.padding = ft.Padding.only(left=28, right=28, top=12, bottom=24) if (
-            scroll and title and is_wide) else 24 if scroll else 0
-        side = 0 if scroll else 16
+            scroll and title and is_wide) else 24 if scroll and not shown["bare"] else 0
+        side = 0 if scroll and not shown["bare"] else 16
         # A message leaves room for the floating button, which would cover it.
         status_box.padding = ft.Padding.only(
             left=side, right=170 if action else side, bottom=16 if action else 0)
@@ -234,6 +237,8 @@ def main(page: ft.Page):
                 t["date"] >= today and state_of(t, today) == "ask" for t in screen.turns)
         elif item == "requests":
             menu.counts["requests"] = len(directory.requests)
+        elif item == "signups":
+            menu.counts["signups"] = len(signups.rows)
         elif item == "checks":
             menu.counts["checks"] = sum(c["needs_action"] for c in serving.checks)
         elif item == "services" and session["is_admin"]:
@@ -401,6 +406,14 @@ def main(page: ft.Page):
     church = ChurchScreens(page, call_api, in_background, show_screen, show_home)
     serving = ServingScreens(page, call_api, in_background, show_screen, show_home, picker)
     duplicates = DuplicateScreens(page, call_api, in_background, show_screen, show_home)
+    signups = SignupScreens(page, call_api, in_background, show_screen, show_home)
+
+    def leave_join():
+        show_login()
+        # Take the code out of the address bar.
+        page.run_task(page.push_route, "/")
+
+    join = JoinScreens(page, call_api, in_background, show_screen, on_sign_in=leave_join)
 
     def show_services(_e=None):
         # Admins have the same calendar, with the buttons to plan the rota.
@@ -411,6 +424,7 @@ def main(page: ft.Page):
         "family_rota": my_rota.show_family_rota,
         "directory": show_directory, "more": show_more, "members": show_members,
         "register": lambda _e: duplicates.show_register(on_back=show_home),
+        "invite": signups.show_invite, "signups": signups.show_list,
         "requests": show_requests, "checks": serving.show_checks, "roles": serving.show_roles,
         "duplicates": duplicates.show_list, "church": church.show_details,
         "family": show_my_family, "listing": show_my_listing,
@@ -429,7 +443,8 @@ def main(page: ft.Page):
         session["role"] = "member"
         session["is_admin"] = False
         members.clear()
-        for screens in (home, menu, directory, picker, rota, my_rota, church, serving, duplicates):
+        for screens in (home, menu, directory, picker, rota, my_rota, church, serving, duplicates,
+                        signups):
             screens.clear()
         login_password.value = ""
         show_login()
@@ -567,7 +582,7 @@ def main(page: ft.Page):
         controls=[
             ft.Text("Sign in", size=20, weight=ft.FontWeight.W_600),
             ft.Text(
-                "Accounts are created by church admins and shared with members.",
+                "To get a login, scan your church's QR code or ask your church admin.",
                 size=13,
                 color=ft.Colors.GREY_700,
             ),
@@ -665,6 +680,8 @@ def main(page: ft.Page):
             *church.views,
             *serving.views,
             *duplicates.views,
+            *signups.views,
+            *join.views,
             status_box,
         ],
         spacing=14,
@@ -678,6 +695,7 @@ def main(page: ft.Page):
         rota.resized()
         my_rota.resized()
         home.resized()
+        signups.resized()
 
     page.on_resize = resized
     page.padding = 0
@@ -688,7 +706,10 @@ def main(page: ft.Page):
         ],
         spacing=0, expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH,
     ))
-    if reset_token_from_route(page.route) is None:
+    join_code = code_from_route(page.route)
+    if join_code:
+        in_background(join.open)(join_code)
+    elif reset_token_from_route(page.route) is None:
         show_login()
     else:
         show_reset_password()

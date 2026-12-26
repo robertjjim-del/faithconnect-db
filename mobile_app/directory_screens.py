@@ -566,6 +566,8 @@ class DirectoryScreens:
                 size=22, weight=ft.FontWeight.BOLD, color=INK,
             ),
             ft.Text(
+                "Please check your details and choose what other members can see."
+                if listing["is_own_entry"] else
                 f"{listing['added_by'] or 'A church admin'} added these details for you. Please "
                 "check them and choose what other members can see.",
                 size=16, color=MUTED,
