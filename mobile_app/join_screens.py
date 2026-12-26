@@ -2,9 +2,15 @@
 
 `mobile_app.py` creates one `JoinScreens`, and opens it when the web address is
 `/join/<code>`. An admin approves everyone afterwards (see `signup_screens.py`).
+
+People leave the page to read the code in their email, and a phone may close it meanwhile.
+So the browser keeps what they entered, except the password, until they are done.
 """
 
+import json
+import logging
 import re
+import time
 from urllib.parse import unquote, urlsplit
 
 import flet as ft
@@ -27,6 +33,9 @@ MEANT = {
     "outlook.con": "outlook.com", "iclod.com": "icloud.com", "icloud.con": "icloud.com",
 }
 BAD_EMAIL = "Please enter a valid email address"
+DRAFT = "faithconnect.join"  # Where the browser keeps what was entered
+DRAFT_SECONDS = 60 * 60
+TICKET_SECONDS = 15 * 60  # As TICKET_MINUTES in app/services/signups.py
 
 
 def code_from_route(route: str | None) -> str | None:
@@ -55,20 +64,23 @@ class JoinScreens:
         self.show_screen = show_screen
         self.on_sign_in = on_sign_in
         self.code = self.church = self.ticket = ""
+        self.sent_at = 0.0  # When the ticket came
         self.view = ft.Column(
             spacing=0, visible=False, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
         self.views = [self.view]
 
         phone, address = ft.KeyboardType.PHONE, ft.KeyboardType.EMAIL
-        self.first = text_field("First name", expand=True, max_length=100, counter="")
-        self.last = text_field("Last name", expand=True, max_length=100, counter="")
+        self.first = text_field("First name", expand=True, max_length=100, counter="",
+                                on_blur=self._keep)
+        self.last = text_field("Last name", expand=True, max_length=100, counter="",
+                               on_blur=self._keep)
         self.email = text_field("Email, used to sign in", keyboard_type=address,
                                 on_blur=self._left_email, on_change=self._typing_email)
         self.fix = ft.TextButton(visible=False, on_click=self._use_meant)
-        self.mobile = text_field("Mobile (optional)", keyboard_type=phone)
+        self.mobile = text_field("Mobile (optional)", keyboard_type=phone, on_blur=self._keep)
         self.password = text_field("Password", password=True, can_reveal_password=True,
                                    helper="At least 8 characters")
-        self.adult = ft.Checkbox("I am 18 or over", active_color=BLUE)
+        self.adult = ft.Checkbox("I am 18 or over", active_color=BLUE, on_change=self._keep)
         self.number = text_field(
             "Code", keyboard_type=ft.KeyboardType.NUMBER, max_length=6, counter="",
             text_size=26, text_align=ft.TextAlign.CENTER,
@@ -108,6 +120,49 @@ class JoinScreens:
         return ft.Row([ft.Text(words, size=15, color=INK), ft.TextButton(
             "Sign in", on_click=lambda _e: self.on_sign_in())], spacing=0, wrap=True)
 
+    # --- What the browser keeps ---
+    def _in_browser(self, action: str, *args):
+        """Get, set or remove in the browser's storage.
+
+        Registering works without it, so it may fail. A `SharedPreferences` stops
+        answering once the phone has lost its connection and is back, so each use has
+        its own.
+        """
+        async def work():
+            try:
+                return await getattr(ft.SharedPreferences(), action)(*args)
+            except Exception:
+                logging.getLogger("faithconnect").warning(
+                    "The browser's storage did not answer")
+                return None
+
+        return self.page.run_task(work)
+
+    def _keep(self, _e=None):
+        """Keep what was entered, but never the password."""
+        self._in_browser("set", DRAFT, json.dumps({
+            "code": self.code, "kept_at": time.time(),
+            "first": self.first.value, "last": self.last.value, "email": self.email.value,
+            "mobile": self.mobile.value, "adult": bool(self.adult.value),
+            "ticket": self.ticket, "sent_at": self.sent_at,
+        }))
+
+    def _bring_back(self) -> bool:
+        """Fill in what the browser kept. Call it on a thread, because it waits."""
+        try:
+            draft = json.loads(self._in_browser("get", DRAFT).result(15) or "{}")
+            if draft.get("code") != self.code or time.time() - draft["kept_at"] > DRAFT_SECONDS:
+                if draft:
+                    self._in_browser("remove", DRAFT)
+                return False
+            self.first.value, self.last.value = draft["first"], draft["last"]
+            self.email.value, self.mobile.value = draft["email"], draft["mobile"]
+            self.adult.value = draft["adult"]
+            self.ticket, self.sent_at = draft["ticket"], draft["sent_at"]
+        except (ValueError, KeyError, TypeError, AttributeError, TimeoutError):
+            return False
+        return any((self.first.value, self.last.value, self.email.value, self.mobile.value))
+
     # --- The form ---
     def open(self, code: str):
         self.code = code
@@ -123,11 +178,24 @@ class JoinScreens:
             )
             return
         self.church = found["church"]
-        self.show_form()
+        is_back = self._bring_back()
+        if is_back and self.ticket and time.time() - self.sent_at < TICKET_SECONDS:
+            self._show_number()
+        else:
+            self.ticket = ""
+            self.show_form(is_back=is_back)
 
-    def show_form(self, _e=None):
+    def _change_email(self, _e=None):
+        self.ticket = ""
+        self._keep()
+        self.show_form(is_back=not self.password.value)
+
+    def show_form(self, is_back: bool = False):
+        """`is_back` says that everything is still there except the password."""
         self._page(
             self._title("Create your login"),
+            *([self._words("We kept your details. Please type your password again.")]
+              if is_back else []),
             ft.Row([self.first, self.last], spacing=12,
                    vertical_alignment=ft.CrossAxisAlignment.START),
             ft.Column([self.email, self.fix], spacing=2,
@@ -150,6 +218,7 @@ class JoinScreens:
         if (self.email.value or "").strip():
             self._check_email()
             self.page.update()
+        self._keep()
 
     def _typing_email(self, _e):
         """Take the complaint away as soon as the address is right."""
@@ -160,6 +229,7 @@ class JoinScreens:
         self.email.value = meant_email(self.email.value or "") or self.email.value
         self._check_email()
         self.page.update()
+        self._keep()
 
     def _read(self) -> dict | None:
         first, last, email, mobile = (
@@ -188,11 +258,18 @@ class JoinScreens:
         if answer is None:
             return
         if answer["status"] == "check_email":
-            self.ticket = answer["ticket"]
+            self.ticket, self.sent_at = answer["ticket"], time.time()
+            self._keep()
             self.number.value, self.number.error = "", None
             self._show_number()
         else:
             self._show_done(answer["email_confirmed"])
+
+    def _send_again(self, _e=None):
+        if self.password.value:
+            self._send()
+        else:  # The page was closed meanwhile, and the password is not kept.
+            self.show_form(is_back=True)
 
     # --- The code in the email ---
     def _show_number(self):
@@ -203,8 +280,8 @@ class JoinScreens:
                         "in it to show that the address is yours."),
             self.number,
             primary_button("Confirm email", self.in_background(self._confirm)),
-            ft.Row([ft.TextButton("Send a new code", on_click=self.in_background(self._send)),
-                    ft.TextButton("Change email", on_click=self.show_form)],
+            ft.Row([ft.TextButton("Send a new code", on_click=self.in_background(self._send_again)),
+                    ft.TextButton("Change email", on_click=self._change_email)],
                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
             note("The code works for 15 minutes. Look in your spam folder if you can't see it."),
         )
@@ -225,6 +302,7 @@ class JoinScreens:
         """`has_login` is known only once the email is confirmed."""
         first, email = self.first.value.strip(), self.email.value.strip()
         self.password.value = self.ticket = ""
+        self._in_browser("remove", DRAFT)
         self._page(
             ft.Row([ft.Container(ft.Icon(ft.Icons.CHECK, size=32, color=GREEN), width=56,
                                  height=56, border_radius=28, bgcolor=PALE_GREEN,

@@ -6,10 +6,12 @@
 3. They wait in `userapp_request`. An admin approves or declines them. Someone who has a
    login at another church keeps it, with its password, and it then opens both churches.
 
-Until an email address is confirmed nothing is stored: the details travel in a signed
-ticket. Nobody who registers is told whether a person or an email is known already.
+Until an email address is confirmed nothing is stored here: the details travel in a signed
+ticket, which the person's browser keeps. The hashed password in it is encrypted. Nobody
+who registers is told whether a person or an email is known already.
 """
 
+import base64
 import hashlib
 import hmac
 import re
@@ -19,6 +21,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
+from cryptography.fernet import Fernet
 from email_validator import EmailNotValidError, validate_email
 from jose import JWTError, jwt
 from sqlalchemy import text
@@ -41,6 +44,8 @@ TICKET = "join"
 # More than any church has in one day. It stops someone from filling the list.
 MOST_WAITING = 500
 BAD_EMAIL = "Please enter a valid email address."
+_cipher = Fernet(base64.urlsafe_b64encode(
+    hashlib.sha256(f"{TICKET}|{SECRET_KEY}".encode()).digest()))
 
 
 # ==============================================================================
@@ -142,7 +147,7 @@ def sign_up(db: Session, code: str, new: SignUp) -> dict[str, Any]:
     ticket = create_token(
         {
             "purpose": TICKET, "church": church["tenant_id"], "new": _details(new),
-            "password": hashed, "salt": salt,
+            "password": _cipher.encrypt(hashed.encode()).decode(), "salt": salt,
             "check": _check_of(salt, new.email, "" if is_member else number),
         },
         timedelta(minutes=TICKET_MINUTES),
@@ -163,7 +168,8 @@ def confirm(db: Session, code: str, ticket: str, number: str) -> dict[str, Any]:
     new = claims["new"]
     if not hmac.compare_digest(claims["check"], _check_of(claims["salt"], new["email"], number)):
         raise RefusedError("That is not the code in the email. Please check it and try again.")
-    _put_on_list(db, church["tenant_id"], new, claims["password"], is_confirmed=True)
+    hashed = _cipher.decrypt(claims["password"]).decode()
+    _put_on_list(db, church["tenant_id"], new, hashed, is_confirmed=True)
     # The address is theirs, so they may know. Anyone else is never told.
     has_login, _ = _login_of(db, church["tenant_id"], new["email"])
     return {"status": "waiting", "email_confirmed": True, "has_login": has_login}
