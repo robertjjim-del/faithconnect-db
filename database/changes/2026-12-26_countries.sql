@@ -1,7 +1,7 @@
 -- The countries of the world, for the Country field in addresses.
 --
--- NOT YET applied to the live database.
--- It needs nothing first. Until it has run, the app offers only the countries that are there.
+-- Applied to the live database on 2026-12-26. Do not run it again.
+-- It needs nothing first.
 -- To undo it, run 2026-12-26_countries_undo.sql.
 --
 -- Everything runs in one transaction, so an error leaves the database unchanged.
