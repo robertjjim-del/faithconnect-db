@@ -303,7 +303,7 @@ It uses Render's free plan, which needs no bank card. If Render asks for one, st
 
 ### Email on the free plan
 
-Without a mail server, **Forgot Password** says that reset emails are not switched on, and people who register get no code. The free plan blocks ports 25, 465 and 587, so use a mail service that accepts port 2525. [Brevo](https://www.brevo.com) lists that port, and its free plan sends 300 emails a day. This has not been tried on Render yet. Under **Environment** in Render, add:
+Without a mail server, **Forgot Password** says that reset emails are not switched on, and people who register get no code. The free plan blocks ports 25, 465 and 587, so use a mail service that accepts port 2525. [Brevo](https://www.brevo.com) lists that port, and its free plan sends 300 emails a day. A password reset email sent this way from Render arrived on 2026-12-26. Under **Environment** in Render, add:
 
 | Setting | Value for Brevo |
 | :--- | :--- |
