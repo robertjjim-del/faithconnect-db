@@ -20,6 +20,8 @@ from service_parts import (
 
 # From this width beside the menu on, the details are beside the calendar, not under it.
 BESIDE = 1080
+# From this width on, there is room for wider details.
+SPACIOUS = 1240
 GREY, PALE_GREY = "#6B7488", "#ECEAE4"
 ORANGE, PALE_ORANGE = "#D98200", "#FCEFD6"
 # For each state of a job: its words, and the background, text and edge of its block.
@@ -224,7 +226,7 @@ class MyRota(CalendarView):
         waiting = [t for t in coming if self._state(t) == "ask"]
         body = (
             self.grid(days, lambda day: [self._block(t) for t in self._on(day)],
-                      lambda day: 104 * len(self._on(day)))
+                      lambda day: 120 * len(self._on(day)))
             if self.is_wide else self._dots(days)
         )
         self.control.content.controls = [self.header(), body, self._legend()]
@@ -246,7 +248,7 @@ class MyRota(CalendarView):
             self.control.expand = True
             controls = [ft.Row(
                 [self.control, ft.Column(
-                    top + side, width=350, spacing=16,
+                    top + side, width=350 if room(self.page) >= SPACIOUS else 300, spacing=16,
                     horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                 )],
                 spacing=20, vertical_alignment=ft.CrossAxisAlignment.START,
@@ -326,7 +328,7 @@ class MyRota(CalendarView):
                     [
                         line(name_of(turn), 2, weight=ft.FontWeight.W_600),
                         line(f"{turn['start']} {turn['service']}", 2),
-                        line(status, weight=ft.FontWeight.W_600),
+                        line(status, 2, weight=ft.FontWeight.W_600),
                     ],
                     spacing=1,
                 ),
