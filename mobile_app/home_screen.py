@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 import flet as ft
 
-from directory_screens import note
+from directory_screens import SHARING, note, sharing_question, sharing_reason
 from duplicate_screens import duplicates_summary
 from member_screens import AMBER, BLUE, INK, LINE, MUTED, NAVY
 from menu import ITEMS, badge
@@ -68,6 +68,8 @@ class HomeScreen:
         self.turns: list[dict] | None = None
         self.services: list[dict] = []
         self.open_jobs: list[dict] = []
+        # The relatives who wait for a yes or no about sharing jobs.
+        self.asking: list[dict] = []
         self.admin: dict = {}
         self.done = ""
         # The `key_of` the job that is being declined, and its box to write in.
@@ -88,8 +90,10 @@ class HomeScreen:
         if not isinstance(services, list):
             return False
         extra = self.call_api("GET", "/admin/home" if self.is_admin else "/services/open-jobs")
-        if extra is None:
+        sharing = extra is not None and self.call_api("GET", "/directory/sharing")
+        if not isinstance(sharing, list):
             return False
+        self.asking = [p for p in sharing if p["is_asked"]]
         self.turns, self.services = turns, services
         self.admin, self.open_jobs = (extra, []) if self.is_admin else ({}, extra)
         self.draw()
@@ -97,7 +101,7 @@ class HomeScreen:
 
     def counts(self) -> dict[str, int]:
         """The numbers in the menu."""
-        found = {"family_rota": len(self._to_answer())}
+        found = {"family_rota": len(self._to_answer()), "family": len(self.asking)}
         if self.admin:
             found |= {"services": len(self.admin["answers"]),
                       "requests": len(self.admin["requests"]),
@@ -182,16 +186,16 @@ class HomeScreen:
     def _member(self, roomy: bool) -> list[ft.Control]:
         if roomy:
             return [self._columns([*self._next(), self._services()],
-                                  [*self._children(), *self._later(), self._find()])]
-        return [*self._next(), *self._children(), self._services(),
+                                  [*self._children(), *self._sharing(), *self._later(), self._find()])]
+        return [*self._next(), *self._children(), *self._sharing(), self._services(),
                 self._tiles("family", "listing")]
 
     def _admin(self, roomy: bool) -> list[ft.Control]:
         mine = self._next() if self._own_jobs() else []
         if roomy:
             return [self._week(), self._columns(
-                [self._needs()], [*self._children(), self._to_fill(), *mine])]
-        return [self._needs(), *self._children(), self._to_fill(), *mine,
+                [self._needs()], [*self._children(), *self._sharing(), self._to_fill(), *mine])]
+        return [self._needs(), *self._children(), *self._sharing(), self._to_fill(), *mine,
                 self._tiles("members", "register", "invite")]
 
     # --- For everyone ---
@@ -249,6 +253,36 @@ class HomeScreen:
                            words(f"Please answer for {turn['relative']}", AMBER, 14), *controls)
 
         return [waiting_panel("Needs your answer", len(turns), [row(t) for t in turns])]
+
+    def _share(self, person: dict, is_sharing: bool):
+        path = f"/directory/my-family/{person['party_id']}/sharing"
+        if self.call_api("PUT", path, {"is_sharing": is_sharing}) is not None:
+            name = person["first_name"]
+            self.show_home(done=(
+                f"You and {name} see each other’s jobs in Family rota." if person["they_share"]
+                else f"Thank you. You see each other’s jobs once {name} agrees too."
+            ) if is_sharing else f"You and {name} don’t see each other’s jobs.")
+
+    def _sharing(self) -> list[ft.Control]:
+        """The relatives who have the member in their family and would like to share jobs."""
+        def row(person: dict) -> ft.Control:
+            return ft.Container(
+                ft.Column([
+                    words(person["name"]), note(sharing_reason(person)),
+                    words(sharing_question(person), AMBER, 14),
+                    buttons(
+                        main_button("Yes, share", self._do(self._share, person, True),
+                                    person["name"]),
+                        line_button("No, thanks", self._do(self._share, person, False),
+                                    person["name"])),
+                ], spacing=5),
+                padding=ft.Padding.symmetric(vertical=10),
+                border=ft.Border.only(bottom=ft.BorderSide(1, LINE)),
+            )
+
+        return [waiting_panel("Share jobs with your family", len(self.asking),
+                              [*(row(p) for p in self.asking), note(SHARING)])
+                ] if self.asking else []
 
     def _tiles(self, *keys: str) -> ft.Control:
         def tile(key: str) -> ft.Control:

@@ -21,6 +21,7 @@ from app.schemas.directory import (
     LinkedFamilyMember,
     ListingUpdate,
     NewFamilyMember,
+    SharingChoice,
 )
 from app.schemas.people import PersonChoice
 from app.services import directory as service
@@ -100,6 +101,22 @@ def cancel_change(party_id: int, member: Member, db: Db) -> dict[str, Any]:
     """Take back a change or removal that is waiting for approval."""
     family = service.cancel_change(db, member["tenant_id"], member["user_id"], party_id)
     logger.info("Family change partyid=%s cancelled by userid=%s", party_id, member["user_id"])
+    return family
+
+
+@router.get("/directory/sharing")
+def sharing(member: Member, db: Db) -> list[dict[str, Any]]:
+    """The relatives the member can share jobs with. `is_asked` marks an open question."""
+    return service.sharing(db, member["tenant_id"], member["user_id"])
+
+
+@router.put("/directory/my-family/{party_id}/sharing")
+def share_jobs(party_id: int, choice: SharingChoice, member: Member, db: Db) -> dict[str, Any]:
+    """Both see each other's jobs once both agree, until one of them stops."""
+    family = service.share_jobs(
+        db, member["tenant_id"], member["user_id"], party_id, choice.is_sharing)
+    logger.info("Sharing jobs with partyid=%s set to %s by userid=%s",
+                party_id, choice.is_sharing, member["user_id"])
     return family
 
 

@@ -134,6 +134,7 @@ class MyRota(CalendarView):
     # Before "in December", "this week" and "in this week".
     list_name = "Your jobs"
     nobody_has = "You have no job"
+    declined = STATES["no"][0]
 
     def __init__(self, page: ft.Page, call_api, in_background, show_services):
         self.call_api, self.show_services = call_api, show_services
@@ -194,6 +195,9 @@ class MyRota(CalendarView):
 
     def _name(self, turn: dict) -> str:
         return name_of(turn)
+
+    def _words(self, state: str) -> str:
+        return self.declined if state == "no" else STATES[state][0]
 
     def _options(self) -> list[ft.Control]:
         """What the member can set, above the calendar or beside it."""
@@ -341,7 +345,7 @@ class MyRota(CalendarView):
         if any(self._state(t) == "ask" for t in self._shown()):
             states.insert(1, "ask")
         return ft.Row(
-            [ft.Row([mark(s), ft.Text(STATES[s][0], size=13, color=MUTED)], spacing=7, tight=True)
+            [ft.Row([mark(s), ft.Text(self._words(s), size=13, color=MUTED)], spacing=7, tight=True)
              for s in states],
             wrap=True, spacing=16, run_spacing=6,
         )
@@ -349,7 +353,8 @@ class MyRota(CalendarView):
     def _block(self, turn: dict) -> ft.Control:
         """A job in a day of a wide calendar."""
         state = self._state(turn)
-        status, background, ink, edge = STATES[state]
+        status = self._words(state)
+        _, background, ink, edge = STATES[state]
         on = key_of(turn) == self.chosen
         choose = self.in_background(lambda _e: self._choose(turn))
 
@@ -394,7 +399,7 @@ class MyRota(CalendarView):
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 f"{long_date(day.isoformat())}, " + (", ".join(
-                    f"{self._name(t)} {STATES[self._state(t)][0]}" for t in turns) or "no job"),
+                    f"{self._name(t)} {self._words(self._state(t))}" for t in turns) or "no job"),
                 self.in_background(lambda _e: self._pick(day)), selected=on, height=46,
                 bgcolor=PALE_BLUE if on else "#F1F4F9" if turns and not is_other
                 else ft.Colors.WHITE,
@@ -473,7 +478,7 @@ class MyRota(CalendarView):
             return {"no": f"{who} couldn’t do this", "offer": "You offered to do this",
                     "refused": "You offered. Not needed this time"}.get(state, "Done"), []
         if key_of(turn) == self.declining:
-            return STATES[state][0], self.form.controls
+            return self._words(state), self.form.controls
         if state == "refused":
             return "You offered. Not needed this time, thank you", []
         if state == "offer":
@@ -481,7 +486,10 @@ class MyRota(CalendarView):
                 "Take back my offer", height=44,
                 on_click=self.in_background(lambda _e: self._take_back(turn))))]
         if turn["has_login"]:
-            return STATES[state][0], [note("Has their own login, so only they can answer.")]
+            if state == "no":
+                return "Declined. Your church admin knows", [
+                    note(f"Only {who} can change this.")]
+            return self._words(state), [note("Has their own login, so only they can answer.")]
         if not turn["can_answer"]:
             return {"no": "A parent declined this", "parent": STATES["parent"][0]}.get(
                 state, "A parent accepted this"), []
@@ -506,9 +514,11 @@ class FamilyRota(MyRota):
 
     next_heading = "Next in your family"
     nothing_next = ("Nobody in your family has a job coming up.",
-                    "The jobs of everyone approved in My family are shown here.")
+                    "The jobs of your family are shown here. A relative with their own login "
+                    "has to agree first, in My family.")
     list_name = "Your family’s jobs"
     nobody_has = "Nobody in your family has a job"
+    declined = "Declined"
 
     def __init__(self, page: ft.Page, call_api, in_background, show_family):
         self.show_family = show_family

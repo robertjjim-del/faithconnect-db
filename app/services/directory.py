@@ -15,6 +15,8 @@ and every function here keeps to them:
   family of the member who added them, and on nobody's family page.
 - A member asks an admin to change or remove someone approved. What they take off
   the directory is hidden at once. Anything new is shown only after approval.
+- Two adults who each have a login see each other's jobs in Family rota only when both
+  agreed. Adding someone is agreeing. A husband and wife are not asked.
 
 Every function takes the church from the caller, which must pass the church from
 `require_member` or `require_admin` and never a value sent by the app.
@@ -65,7 +67,7 @@ ONLY_ONE = ("father", "mother")
 # `relationname` says what a "Relative Of" is, such as "Grandmother".
 LINKS_SQL = """
     SELECT r.partyrelationshipid, t.relationshiptypename AS kind, r.parent_party, r.child_party,
-           r.relationname
+           r.relationname, r.isparentsharing, r.ischildsharing
     FROM public.partyrelationship r
     JOIN public.ref_relationshiptype t ON t.relationshiptypeid = r.relationshiptypeid
     WHERE t.relationshiptypename IN ('Wife Of', 'Child Of', 'Father Of', 'Mother Of',
@@ -372,8 +374,43 @@ def my_family(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
         "name": _user_name(_user(db, tenant_id, user_id)),
         "is_under_18": party_id is not None and _person(db, tenant_id, party_id)["isunder18"],
         "members": members,
+        "sharing": sharing(db, tenant_id, user_id),
         "cities": _cities(db),
     }
+
+
+def sharing(db: Session, tenant_id: str, user_id: str) -> list[dict[str, Any]]:
+    """The adults with a login that a member can share jobs with, and who agreed.
+
+    Each is in the member's family (`relationship`), has the member in theirs
+    (`has_me_as`), or both. `i_share` is empty until the member answers. `is_asked` says
+    that the answer is needed. `they_share` does not tell "no" from "no answer yet".
+    """
+    party_id = _party_of_user(db, tenant_id, user_id)
+    return [] if party_id is None else _sharing(db, tenant_id, party_id)
+
+
+def share_jobs(
+    db: Session, tenant_id: str, user_id: str, party_id: int, is_sharing: bool
+) -> dict[str, Any]:
+    """Agree or refuse to share jobs with one of `sharing`. It can be changed at any time."""
+    if all(p["party_id"] != party_id for p in sharing(db, tenant_id, user_id)):
+        raise PersonNotFoundError
+    me = _party_of_user(db, tenant_id, user_id)
+    for mine, other, answer in (
+        ("parent_party", "child_party", "isparentsharing"),
+        ("child_party", "parent_party", "ischildsharing"),
+    ):
+        db.execute(
+            text(
+                f"UPDATE public.partyrelationship SET {answer} = :is_sharing, "
+                "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) "
+                f"WHERE {mine} = :me AND {other} = :party_id"
+            ),
+            {"is_sharing": is_sharing, "by": user_id, "me": me, "party_id": party_id},
+        )
+    db.commit()
+    return my_family(db, tenant_id, user_id)
 
 
 def request_family_member(
@@ -390,7 +427,7 @@ def request_family_member(
         raise DirectoryRefusedError(
             "Please enter their mobile or email, or choose “I don’t have it”."
         )
-    _add(db, tenant_id, party_id, new, by=user_id, waiting=True)
+    _add(db, tenant_id, party_id, new, by=user_id, waiting=True, owner_agrees=True)
     db.commit()
     return my_family(db, tenant_id, user_id)
 
@@ -540,7 +577,8 @@ def _approve_new(
         relationship=member.relationship, relationship_name=member.relationship_name,
         user_id=approval.user_id, is_under_18=under_18,
     )
-    _add(db, tenant_id, owner_id, linked, by=admin_id)
+    # The member who asked agreed to share jobs. This person is still asked.
+    _add(db, tenant_id, owner_id, linked, by=admin_id, owner_agrees=True)
 
 
 def activate(db: Session, party_id: int, by: str) -> None:
@@ -749,7 +787,11 @@ def _own_young_children(db: Session, tenant_id: str, party_id: int) -> list[dict
 
 
 def _adults_in_family(db: Session, tenant_id: str, party_id: int) -> list[dict[str, Any]]:
-    """The approved adults in the family of this person, and whether each has a login."""
+    """The approved adults whose jobs this person sees, and whether each has a login.
+
+    They are their husband or wife, the adults without a login in their family, and those
+    with a login if both agreed to share jobs.
+    """
     rows = db.execute(
         text(
             f"""
@@ -762,8 +804,9 @@ def _adults_in_family(db: Session, tenant_id: str, party_id: int) -> list[dict[s
             JOIN public.party p ON p.partyid IN (l.parent_party, l.child_party)
             JOIN public.ref_status s ON s.statusid = p.operation_status AND s.status_desc = 'Active'
             LEFT JOIN public.party_directorychoice c ON c.partyid = p.partyid
-            WHERE (l.parent_party = :party_id
-                     OR l.kind = 'Wife Of' AND l.child_party = :party_id)
+            WHERE (l.kind = 'Wife Of' AND :party_id IN (l.parent_party, l.child_party)
+                   OR l.parent_party = :party_id AND NOT EXISTS (
+                       SELECT 1 FROM public.userpartymapping m WHERE m.partyid = p.partyid))
               AND p.partyid <> :party_id AND p.isunder18 IS NOT TRUE
               AND p.tenantid = CAST(:tenant_id AS uuid)
             ORDER BY l.partyrelationshipid
@@ -771,7 +814,64 @@ def _adults_in_family(db: Session, tenant_id: str, party_id: int) -> list[dict[s
         ),
         {"party_id": party_id, "tenant_id": tenant_id},
     )
-    return [dict(row) for row in rows.mappings()]
+    return [
+        *(dict(row) for row in rows.mappings()),
+        *({"partyid": p["party_id"], "name": p["first_name"], "has_login": True}
+          for p in _sharing(db, tenant_id, party_id) if p["i_share"] and p["they_share"]),
+    ]
+
+
+def _sharing(db: Session, tenant_id: str, party_id: int) -> list[dict[str, Any]]:
+    """See `sharing`. Someone who is linked twice, once by each of the two, is there once."""
+    rows = db.execute(
+        text(
+            f"""
+            SELECT p.partyid AS party_id, p.partyname AS name,
+                   COALESCE(NULLIF(trim(c.directoryname), ''), p.partyname) AS shown_name,
+                   l.kind, l.relationname, l.parent_party = me.partyid AS is_mine,
+                   l.isparentsharing, l.ischildsharing
+            FROM ({LINKS_SQL}) l
+            JOIN public.party me ON me.partyid IN (l.parent_party, l.child_party)
+            JOIN public.party p ON p.partyid IN (l.parent_party, l.child_party)
+                               AND p.partyid <> me.partyid AND p.tenantid = me.tenantid
+            JOIN public.ref_status s ON s.statusid = p.operation_status AND s.status_desc = 'Active'
+            LEFT JOIN public.party_directorychoice c ON c.partyid = p.partyid
+            WHERE me.partyid = :party_id AND me.tenantid = CAST(:tenant_id AS uuid)
+              AND l.kind <> 'Wife Of'
+              AND me.isunder18 IS NOT TRUE AND p.isunder18 IS NOT TRUE
+              AND EXISTS (SELECT 1 FROM public.userpartymapping m WHERE m.partyid = p.partyid)
+              AND EXISTS (SELECT 1 FROM public.userpartymapping m WHERE m.partyid = me.partyid)
+            ORDER BY lower(p.partyname), p.partyid, l.partyrelationshipid
+            """
+        ),
+        {"party_id": party_id, "tenant_id": tenant_id},
+    ).mappings()
+    found: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        person = found.setdefault(row["party_id"], {
+            "party_id": row["party_id"], "name": row["name"],
+            "first_name": row["shown_name"].split()[0],
+            "relationship": None, "has_me_as": None, "relationship_name": None,
+            "mine": [], "theirs": [],
+        })
+        kind = {"Child Of": "child", **RELATIVES}[row["kind"]]
+        person["relationship" if row["is_mine"] else "has_me_as"] = kind
+        if not row["is_mine"]:
+            person["relationship_name"] = row["relationname"]
+        answers = row["isparentsharing"], row["ischildsharing"]
+        person["mine"].append(answers[0 if row["is_mine"] else 1])
+        person["theirs"].append(answers[1 if row["is_mine"] else 0])
+    for person in found.values():
+        mine, theirs = (_one_answer(person.pop(key)) for key in ("mine", "theirs"))
+        person |= {"i_share": mine, "they_share": theirs is True,
+                   "is_asked": mine is None and theirs is not False}
+    return list(found.values())
+
+
+def _one_answer(answers: list[bool | None]) -> bool | None:
+    """A "no" counts most, and no answer least."""
+    given = [a for a in answers if a is not None]
+    return all(given) if given else None
 
 
 def _person(
@@ -1017,8 +1117,12 @@ def _add(
     new: NewFamilyMember | LinkedFamilyMember,
     by: str,
     waiting: bool = False,
+    owner_agrees: bool = False,
 ) -> None:
-    """Add someone to the family of `party_id`. `waiting` is for a member's request."""
+    """Add someone to the family of `party_id`. `waiting` is for a member's request.
+
+    `owner_agrees` says that `party_id` asked for it, and so agreed to share jobs.
+    """
     spouses, children = _families(db, tenant_id)
     spouse_id = spouses.get(party_id)
     links = _links(db, tenant_id)
@@ -1078,9 +1182,9 @@ def _add(
     if is_relative:
         kind = next(kind for kind, name in RELATIVES.items() if name == new.relationship)
         _link(db, kind, child=other_id, parent=party_id, by=by, name=new.relationship_name
-              if new.relationship == "other" else None)
+              if new.relationship == "other" else None, owner_agrees=owner_agrees)
     elif is_child:
-        _link(db, "Child Of", child=other_id, parent=party_id, by=by)
+        _link(db, "Child Of", child=other_id, parent=party_id, by=by, owner_agrees=owner_agrees)
         if spouse_id is not None:
             _link(db, "Child Of", child=other_id, parent=spouse_id, by=by)
     else:
@@ -1226,16 +1330,20 @@ def _set_under_18(db: Session, party_id: int, under_18: bool, by: str) -> None:
 
 
 def _link(
-    db: Session, kind: str, child: int, parent: int, by: str, name: str | None = None
+    db: Session, kind: str, child: int, parent: int, by: str, name: str | None = None,
+    owner_agrees: bool = False,
 ) -> None:
     db.execute(
         text(
             "INSERT INTO public.partyrelationship "
-            "(relationshiptypeid, parent_party, child_party, relationname, validfromdate, createdby) "
-            "SELECT relationshiptypeid, :parent, :child, :name, CURRENT_DATE, CAST(:by AS uuid) "
+            "(relationshiptypeid, parent_party, child_party, relationname, isparentsharing, "
+            "validfromdate, createdby) "
+            "SELECT relationshiptypeid, :parent, :child, :name, :agrees, CURRENT_DATE, "
+            "CAST(:by AS uuid) "
             "FROM public.ref_relationshiptype WHERE relationshiptypename = :kind"
         ),
-        {"kind": kind, "child": child, "parent": parent, "name": name, "by": by},
+        {"kind": kind, "child": child, "parent": parent, "name": name, "by": by,
+         "agrees": owner_agrees or None},
     )
 
 

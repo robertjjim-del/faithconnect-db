@@ -237,6 +237,8 @@ def main(page: ft.Page):
                 t["date"] >= today and state_of(t, today) == "ask" for t in screen.turns)
         elif item == "requests":
             menu.counts["requests"] = len(directory.requests)
+        elif item == "family":
+            menu.counts["family"] = sum(p["is_asked"] for p in directory.sharing.values())
         elif item == "signups":
             menu.counts["signups"] = len(signups.rows)
         elif item == "checks":
