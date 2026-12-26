@@ -23,7 +23,7 @@ SCHEMA = (Path(__file__).parents[1] / "schema.sql").read_text(encoding="utf-8")
 # Settings and commands that belong to pg_dump and psql, not to the tables.
 SCHEMA = re.sub(r"(?m)^(SET |SELECT pg_catalog|CREATE SCHEMA|COMMENT ON SCHEMA|\\).*$", "", SCHEMA)
 LOOKUPS = """
-INSERT INTO ref_status VALUES (1, 'Active'), (3, 'Pending');
+INSERT INTO ref_status VALUES (1, 'Active'), (2, 'Inactive'), (3, 'Pending');
 INSERT INTO ref_role VALUES (1, 'Pastor'), (26, 'Platform Admin'), (27, 'Member');
 INSERT INTO ref_partytype VALUES (1, 'Church'), (14, 'Individual');
 INSERT INTO ref_relationshiptype VALUES (3, 'Branch Of'), (19, 'Wife Of'), (20, 'Child Of'),

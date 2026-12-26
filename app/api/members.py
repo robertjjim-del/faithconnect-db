@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_admin
 from app.core.logger import get_logger
 from app.db.session import get_db
-from app.schemas.members import Member, MemberUpdate, RoleOption
+from app.schemas.members import Member, MemberRemoved, MemberUpdate, RoleOption
 from app.services import members as member_service
 
 router = APIRouter(prefix="/admin", tags=["members"])
@@ -54,3 +54,25 @@ def update_member(
         "Member userid=%s changed by admin userid=%s: %s", user_id, admin_user["user_id"], changes
     )
     return member
+
+
+@router.delete("/members/{user_id}", response_model=MemberRemoved)
+def remove_member(
+    user_id: uuid.UUID,
+    admin_user: dict = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """End someone's access to this church. Their login and other churches stay."""
+    try:
+        removed = member_service.remove_member(
+            db, admin_user["tenant_id"], admin_user["user_id"], str(user_id)
+        )
+    except member_service.MemberNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Member not found") from exc
+    except member_service.MemberChangeRefusedError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    logger.info(
+        "Member userid=%s removed from tenant=%s by admin userid=%s",
+        user_id, admin_user["tenant_id"], admin_user["user_id"],
+    )
+    return removed

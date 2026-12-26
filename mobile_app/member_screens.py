@@ -15,6 +15,7 @@ INK = "#14213D"
 MUTED = "#55617A"
 LINE = "#DCE3EE"
 AMBER = "#8A4B00"
+RED = "#B3261E"
 
 NO_ROLE = "No role set"
 NO_LOGIN = "No login"
@@ -86,7 +87,7 @@ def status_chip(member: dict) -> ft.Control:
 
 class MemberScreens:
     def __init__(self, page: ft.Page, call_api, in_background, on_open_member, on_open_family,
-                 on_open_record, on_open_person):
+                 on_open_record, on_open_person, on_removed):
         self.page = page
         self.call_api = call_api
         self.in_background = in_background
@@ -94,6 +95,7 @@ class MemberScreens:
         self.on_open_family = on_open_family
         self.on_open_record = on_open_record
         self.on_open_person = on_open_person
+        self.on_removed = on_removed
         # People in the church who cannot sign in, such as someone's wife or child.
         self.people: list[dict] = []
         self.members: list[dict] = []
@@ -324,10 +326,14 @@ class MemberScreens:
         if m["is_you"]:
             controls += [
                 self._detail("Role", m["role_name"] or NO_ROLE),
-                ft.Text("You cannot change your own role or status.", size=14, color=MUTED),
+                ft.Text("You cannot change your own role or status, or remove yourself.", size=14, color=MUTED),
             ]
         else:
-            controls += [self._role_picker(), self._status_button()]
+            controls += [
+                self._role_picker(),
+                # A login that opens another church too must not be deactivated here.
+                self._remove_button() if m["in_other_church"] else self._status_button(),
+            ]
         controls += [
             ft.OutlinedButton(
                 "Family and directory",
@@ -395,6 +401,27 @@ class MemberScreens:
             spacing=8,
         )
 
+    def _remove_button(self) -> ft.Control:
+        return ft.Column(
+            [
+                ft.OutlinedButton(
+                    "Remove from this church",
+                    icon=ft.Icons.PERSON_REMOVE_OUTLINED,
+                    height=48,
+                    style=ft.ButtonStyle(color=RED, side=ft.BorderSide(1, RED)),
+                    on_click=self._remove_clicked,
+                ),
+                ft.Text(
+                    "This person also belongs to another church. Removing them here does not "
+                    "change their login or their other church.",
+                    size=14,
+                    color=MUTED,
+                ),
+            ],
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            spacing=8,
+        )
+
     def _role_chosen(self, e):
         role_id = int(e.control.value) if e.control.value else None
         if role_id == self.current["role_id"]:
@@ -405,7 +432,7 @@ class MemberScreens:
                 f"Make {full_name(self.current)} a {role['role_name']}?",
                 "They will be able to see and change every member of your church.",
                 "Make admin",
-                {"role_id": role_id},
+                lambda: self._save({"role_id": role_id}),
             )
         else:
             self.in_background(self._save)({"role_id": role_id})
@@ -416,12 +443,37 @@ class MemberScreens:
                 f"Deactivate {full_name(self.current)}?",
                 "They will not be able to sign in until you reactivate the account.",
                 "Deactivate",
-                {"status": "inactive"},
+                lambda: self._save({"status": "inactive"}),
             )
         else:
             self.in_background(self._save)({"status": "active"})
 
-    def _confirm(self, title: str, message: str, action: str, change: dict):
+    def _remove_clicked(self, _e):
+        self._confirm(
+            f"Remove {full_name(self.current)} from your church?",
+            "They can no longer open your church in the app. They leave the directory, their "
+            "coming rota jobs and their roles, and any children they listed are hidden.\n\n"
+            "Their login, password and other church stay the same. Your church keeps their "
+            "record, past rotas and family links.\n\n"
+            "To come back, they register again with your church’s QR code.",
+            "Remove",
+            self._remove,
+        )
+
+    def _remove(self):
+        name = full_name(self.current)
+        removed = self.call_api("DELETE", f"/admin/members/{self.current['userid']}")
+        if removed is None:
+            return
+        jobs = removed["rota_jobs"]
+        self.current = None
+        self.on_removed(
+            f"{name} was removed from your church."
+            + (f" {jobs} coming rota {'job needs' if jobs == 1 else 'jobs need'} someone else."
+               if jobs else "")
+        )
+
+    def _confirm(self, title: str, message: str, action: str, on_yes):
         def cancel(_e):
             self.page.pop_dialog()
             # Put the dropdown back to the saved role.
@@ -430,7 +482,7 @@ class MemberScreens:
 
         def proceed(_e):
             self.page.pop_dialog()
-            self.in_background(self._save)(change)
+            self.in_background(on_yes)()
 
         self.page.show_dialog(
             ft.AlertDialog(

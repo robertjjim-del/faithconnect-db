@@ -116,6 +116,8 @@ def invite(
     person = directory._person(db, tenant_id, party_id, lock=True)
     _refuse_existing(db, username)
     _refuse_without_password(username, new.password)
+    if person["has_left"]:
+        raise RefusedError("This person was removed from your church.")
     if person["waiting"]:
         raise RefusedError("This person is waiting for approval. Please decide that first.")
     first, _, last = (person["partyname"] or "").strip().rpartition(" ")

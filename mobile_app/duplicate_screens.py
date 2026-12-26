@@ -46,7 +46,8 @@ def about(person: dict) -> str:
         if person["family_of"] else "No family listed"
     )
     login = f"signs in with {person['username']}" if person["username"] else "no app login"
-    waiting = ", waiting for approval" if person["is_waiting"] else ""
+    waiting = ", waiting for approval" if person["is_waiting"] else (
+        ", removed from your church" if person.get("has_left") else "")
     return f"{place}, {login}{waiting}"
 
 

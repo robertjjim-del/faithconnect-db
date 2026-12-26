@@ -412,7 +412,8 @@ class SignupScreens:
 
         return [
             self._box(STRENGTHS[match["strength"]],
-                      f"{match['name']} is already in your church. {why(match)}. "
+                      f"{match['name']} {'was' if match['has_left'] else 'is already'} in your "
+                      f"church. {why(match)}. "
                       f"{about(match)}."),
             *([] if match["username"] else [
                 *([choice] if choice else []),
