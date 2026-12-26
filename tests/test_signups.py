@@ -297,6 +297,8 @@ def test_the_email_has_to_be_confirmed(church, db, join, mail):  # noqa: F811
     mail.sent.clear()
     answer = join()
     assert answer["status"] == "check_email"
+    # The browser keeps the ticket, so nobody can read the hashed password from it.
+    assert not jwt.get_unverified_claims(answer["ticket"])["password"].startswith("$2")
     assert waiting(church) == []
     assert mail.sent[0]["To"] == "sam@example.com"
     number = number_in(mail.sent[0])
