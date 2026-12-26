@@ -66,7 +66,8 @@ def rota(church, db):  # noqa: F811
 def test_a_weekly_service_with_its_coming_dates(rota):
     rota.put("Joseph Fernandes", rota.job(1))
     rota.job(2)
-    jobs = [{key: j[key] for key in ("id", "name", "open_to_under_18s")} for j in rota.on()["jobs"]]
+    keys = ("id", "name", "open_to_under_18s", "open_to_volunteers")
+    jobs = [{key: j[key] for key in keys} for j in rota.on()["jobs"]]
     found = rota.admin("GET", "/admin/services")
     assert found["weekly"] == [{"id": rota.id, "name": "Sunday Worship", "start": "10:00",
                                 "end": "11:30", "day": f"{SOON:%A}", "first_date": str(SOON), "needs": jobs}]
@@ -276,7 +277,8 @@ def test_a_special_service_takes_place_only_on_its_dates(rota, church):  # noqa:
     rota.put("Joseph Fernandes", job, far)
     after = rota.admin("GET", "/admin/services")["special"]
     assert [(s["jobs"], s["to_fill"]) for s in after] == [(0, 0), (1, 0)]
-    assert [s["needs"] for s in after] == [[], [{"id": job, "name": "Welcome Team", "open_to_under_18s": False}]]
+    assert [s["needs"] for s in after] == [[], [{"id": job, "name": "Welcome Team", "open_to_under_18s": False,
+         "open_to_volunteers": False}]]
     assert [(t["date"], t["service"]) for t in church.joseph("GET", "/my-rota")] == [
         (str(far), "Christmas Service")]
     for other in (far - WEEK, far + WEEK):
@@ -360,7 +362,7 @@ def maria(rota, church):  # noqa: F811
 
         def answer(self, who, is_accepted, day=SOON, expect=None):
             return who("PUT", f"/my-rota/{self.job}/{self.id}/{day}",
-                       {"is_accepted": is_accepted}, expect)
+                       {"is_accepted": is_accepted, "note": "Away that weekend"}, expect)
 
         def on(self, day=SOON):
             return next(p for j in rota.on(day)["jobs"] for p in j["people"]

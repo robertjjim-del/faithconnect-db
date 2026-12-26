@@ -66,14 +66,43 @@ class NewJob(BaseModel):
 
 
 class JobChange(BaseModel):
+    """What is left out stays as it is."""
+
     # Whether someone under 18 can be chosen for the job.
-    open_to_under_18s: bool
+    open_to_under_18s: bool | None = None
+    # Whether members can offer to do the job when nobody is on it.
+    open_to_volunteers: bool | None = None
+
+
+# A short message to the church admins. Empty means none.
+Note = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=300), AfterValidator(lambda v: v or None)
+]
 
 
 class Answer(BaseModel):
-    """What a parent says to a job for their child."""
+    """What a parent says to a job for their child, or an adult to their own."""
 
     is_accepted: bool
+    # Why not, which an admin needs to find someone else.
+    note: Note | None = None
+
+    @model_validator(mode="after")
+    def _says_why_not(self) -> Self:
+        if not self.is_accepted and self.note is None:
+            raise ValueError("say why, in a few words")
+        return self
+
+
+class NewOffer(BaseModel):
+    """A member would like to do a job on this date."""
+
+    date: date
+    note: Note | None = None
+
+
+class OfferAnswer(BaseModel):
+    is_approved: bool
 
 
 class StopJob(BaseModel):
@@ -83,3 +112,5 @@ class StopJob(BaseModel):
 
 class RotaPerson(PersonChoice):
     date: date
+    # The `party_id` of the person who declined, who is then taken off.
+    instead_of: int | None = None

@@ -10,9 +10,10 @@ from app.api.deps import require_admin, require_member
 from app.core.logger import get_logger
 from app.db.session import get_db
 from app.schemas.rota import (
-    Answer, JobChange, NewJob, NewService, RotaPerson, ServiceChange, StopJob,
+    Answer, JobChange, NewJob, NewOffer, NewService, OfferAnswer, RotaPerson, ServiceChange,
+    StopJob,
 )
-from app.services import people, rota
+from app.services import people, rota, volunteering
 
 router = APIRouter(tags=["rota"])
 logger = get_logger("app.api.rota")
@@ -33,10 +34,36 @@ def my_rota(member: Member, db: Db) -> list[dict[str, Any]]:
 def answer(
     job_id: int, party_id: int, day: date, said: Answer, member: Member, db: Db
 ) -> list[dict[str, Any]]:
-    """Accept or decline a job for a child. Only a parent can do this."""
-    return rota.answer(
-        db, member["tenant_id"], member["user_id"], job_id, party_id, day, said.is_accepted
-    )
+    """Accept or decline a job for a child, or say that the member can't do their own."""
+    return rota.answer(db, member["tenant_id"], member["user_id"], job_id, party_id, day, said)
+
+
+@router.get("/services/calendar")
+def calendar(first: date, last: date, member: Member, db: Db) -> list[dict[str, Any]]:
+    """Every service on these dates, for the week and month views of members and admins."""
+    return volunteering.calendar(db, member["tenant_id"], member["user_id"], first, last)
+
+
+@router.get("/services/open-jobs")
+def open_jobs(member: Member, db: Db) -> list[dict[str, Any]]:
+    """Jobs in the next four weeks that nobody does yet."""
+    return volunteering.open_jobs(db, member["tenant_id"], member["user_id"])
+
+
+@router.get("/services/{service_id}/rota/{day}")
+def who_is_serving(service_id: int, day: date, member: Member, db: Db) -> dict[str, Any]:
+    return volunteering.who_is_serving(
+        db, member["tenant_id"], member["user_id"], service_id, day)
+
+
+@router.post("/services/jobs/{job_id}/offers", status_code=status.HTTP_201_CREATED)
+def offer(job_id: int, new: NewOffer, member: Member, db: Db) -> dict[str, str]:
+    return volunteering.offer(db, member["tenant_id"], member["user_id"], job_id, new)
+
+
+@router.delete("/services/jobs/{job_id}/offers/{day}")
+def take_back_offer(job_id: int, day: date, member: Member, db: Db) -> dict[str, str]:
+    return volunteering.take_back(db, member["tenant_id"], member["user_id"], job_id, day)
 
 
 # --- Admins ---
@@ -92,12 +119,9 @@ def add_job(service_id: int, new: NewJob, admin: Admin, db: Db) -> dict[str, str
 
 @router.put("/admin/jobs/{job_id}")
 def change_job(job_id: int, change: JobChange, admin: Admin, db: Db) -> dict[str, str]:
-    """Open a job to under 18s, or keep it for adults."""
-    saved = rota.change_job(
-        db, admin["tenant_id"], admin["user_id"], job_id, change.open_to_under_18s
-    )
-    logger.info("Job id=%s open_to_under_18s=%s by admin userid=%s",
-                job_id, change.open_to_under_18s, admin["user_id"])
+    """Open a job to under 18s or to volunteers, or close it to them."""
+    saved = rota.change_job(db, admin["tenant_id"], admin["user_id"], job_id, change)
+    logger.info("Job id=%s changed (%s) by admin userid=%s", job_id, change, admin["user_id"])
     return saved
 
 
@@ -111,6 +135,24 @@ def stop_job(job_id: int, stop: StopJob, admin: Admin, db: Db) -> dict[str, str]
 @router.post("/admin/jobs/{job_id}/people", status_code=status.HTTP_201_CREATED)
 def add_person(job_id: int, choice: RotaPerson, admin: Admin, db: Db) -> dict[str, str]:
     return rota.add_person(db, admin["tenant_id"], admin["user_id"], job_id, choice)
+
+
+@router.get("/admin/rota-answers")
+def rota_answers(admin: Admin, db: Db) -> list[dict[str, Any]]:
+    """People who can't do a job, and offers to do one, that wait for an admin."""
+    return volunteering.answers(db, admin["tenant_id"])
+
+
+@router.put("/admin/jobs/{job_id}/offers/{party_id}/{day}")
+def answer_offer(
+    job_id: int, party_id: int, day: date, said: OfferAnswer, admin: Admin, db: Db
+) -> dict[str, str]:
+    saved = volunteering.answer_offer(
+        db, admin["tenant_id"], admin["user_id"], job_id, party_id, day, said.is_approved
+    )
+    logger.info("Offer for job id=%s is_approved=%s by admin userid=%s",
+                job_id, said.is_approved, admin["user_id"])
+    return saved
 
 
 @router.delete("/admin/jobs/{job_id}/people/{party_id}/{day}")
