@@ -26,7 +26,7 @@ Db = Annotated[Session, Depends(get_db)]
 # --- Members ---
 @router.get("/my-rota")
 def my_rota(member: Member, db: Db, since: date | None = None) -> list[dict[str, Any]]:
-    """The dates on which the member and their children under 18 serve.
+    """The dates on which the member and the family they answer for serve.
 
     From today on, or from an earlier or later date with `since`.
     """
@@ -37,7 +37,7 @@ def my_rota(member: Member, db: Db, since: date | None = None) -> list[dict[str,
 def answer(
     job_id: int, party_id: int, day: date, said: Answer, member: Member, db: Db
 ) -> list[dict[str, Any]]:
-    """Accept or decline a job for a child, or say that the member can't do their own."""
+    """Accept or decline a job for a child, or say that an adult can't do theirs."""
     return rota.answer(db, member["tenant_id"], member["user_id"], job_id, party_id, day, said)
 
 

@@ -75,7 +75,7 @@ def test_an_adult_says_why_they_can_not_do_a_job(rota, church, team):  # noqa: F
     assert team.answers() == [] and team.to_fill() == 0
     # Nobody can answer for another adult, not even the admin.
     for who in (church.grace, church.admin):
-        assert "Only a parent" in team.decline(who, expect=404)
+        assert "only answer for" in team.decline(who, expect=404)
 
 
 def test_an_admin_chooses_someone_else(rota, church, team):  # noqa: F811
@@ -221,7 +221,7 @@ def test_someone_under_18_does_not_answer_or_offer(rota, church, team, db):  # n
     seen = church.joseph("GET", f"/services/{rota.id}/rota/{SOON}")
     assert seen["can_decline"] is False
     party = seen["party_id"]
-    assert "Only a parent" in church.joseph(
+    assert "only answer for" in church.joseph(
         "PUT", f"/my-rota/{team.job}/{party}/{SOON}", {"is_accepted": False, "note": "No"}, 404)
     assert "under 18" in team.offer(church.joseph, day=SOON + WEEK, expect=409)
     assert church.joseph("GET", "/services/open-jobs") == []

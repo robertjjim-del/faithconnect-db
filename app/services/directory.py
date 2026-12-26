@@ -695,6 +695,30 @@ def _own_young_children(db: Session, tenant_id: str, party_id: int) -> list[dict
     return [dict(row) for row in rows.mappings()]
 
 
+def _adults_without_login(db: Session, tenant_id: str, party_id: int) -> list[dict[str, Any]]:
+    """The approved husband or wife and grown-up children of this person who have no login."""
+    rows = db.execute(
+        text(
+            f"""
+            SELECT p.partyid,
+                   split_part(COALESCE(NULLIF(trim(c.directoryname), ''), p.partyname), ' ', 1) AS name
+            FROM ({LINKS_SQL}) l
+            JOIN public.party p ON p.partyid IN (l.parent_party, l.child_party)
+            JOIN public.ref_status s ON s.statusid = p.operation_status AND s.status_desc = 'Active'
+            LEFT JOIN public.party_directorychoice c ON c.partyid = p.partyid
+            WHERE (l.parent_party = :party_id
+                     OR l.kind = 'Wife Of' AND l.child_party = :party_id)
+              AND p.partyid <> :party_id AND p.isunder18 IS NOT TRUE
+              AND p.tenantid = CAST(:tenant_id AS uuid)
+              AND NOT EXISTS (SELECT 1 FROM public.userpartymapping m WHERE m.partyid = p.partyid)
+            ORDER BY l.partyrelationshipid
+            """
+        ),
+        {"party_id": party_id, "tenant_id": tenant_id},
+    )
+    return [dict(row) for row in rows.mappings()]
+
+
 def _person(
     db: Session, tenant_id: str, party_id: int, lock: bool = False
 ) -> dict[str, Any]:

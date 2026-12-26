@@ -1,4 +1,4 @@
-"""My rota: the jobs of a member and of their children under 18, by week or by month.
+"""My rota: the jobs of a member and the family they answer for, by week or by month.
 
 `MemberRota` creates one `MyRota` and shows its `view`. On a wide screen the jobs are
 written in the days, with the chosen one at the side. On a phone the days have marks,
@@ -53,7 +53,7 @@ def days_until(value: str, today: date) -> str:
 
 
 def name_of(turn: dict) -> str:
-    return f"{turn['child']}: {turn['job']}" if turn["child"] else turn["job"]
+    return f"{turn['relative']}: {turn['job']}" if turn["relative"] else turn["job"]
 
 
 def key_of(turn: dict) -> tuple:
@@ -205,7 +205,7 @@ class MyRota(CalendarView):
         self._close()
         self.declining = key_of(turn)
         self.form = NoteForm(
-            self.page, f"Why can’t {turn['child'] or 'you'} do it?",
+            self.page, f"Why can’t {turn['relative'] or 'you'} do it?",
             "Only church admins see this.", "Tell my church admin", True,
             lambda text: self._answer(turn, False, text, "Your church admin has been told."),
             cancel, self.in_background,
@@ -298,7 +298,7 @@ class MyRota(CalendarView):
 
     def _legend(self) -> ft.Control:
         states = ["on", "offer", "no"]
-        if any(t["child"] for t in self.turns):
+        if "ask" in self.states.values():
             states.insert(1, "ask")
         return ft.Row(
             [ft.Row([mark(s), ft.Text(STATES[s][0], size=13, color=MUTED)], spacing=7, tight=True)
@@ -410,7 +410,7 @@ class MyRota(CalendarView):
                             *([note(f"With {', '.join(turn['with'])}")] if turn["with"] else []),
                             *controls,
                             *([warning(
-                                f"{turn['child'] + ' has' if turn['child'] else 'You have'} "
+                                f"{turn['relative'] + ' has' if turn['relative'] else 'You have'} "
                                 f"{len(serving)} jobs at this service. Please ask your church "
                                 "admin if that is too many.")]
                               if len(serving) > 1 and turn is serving[-1] else []),
@@ -426,7 +426,7 @@ class MyRota(CalendarView):
 
     def _status(self, turn: dict, state: str) -> tuple[str, list[ft.Control]]:
         """The words for a state, and the buttons or message under them."""
-        who, about = turn["child"] or "You", f"{name_of(turn)}, {turn['service']}"
+        who, about = turn["relative"] or "You", f"{name_of(turn)}, {turn['service']}"
         text = [message(turn["note"])] if turn["note"] else []
         if turn["date"] < self.today:
             return {"no": f"{who} couldn’t do this", "offer": "You offered to do this",
@@ -448,11 +448,11 @@ class MyRota(CalendarView):
         decline = self.in_background(lambda _e: self._ask_why(turn))
         if state == "no":
             return f"{who} can’t do this. Your church admin knows", [*text, buttons(ft.TextButton(
-                f"{turn['child'] or 'I'} can do it after all", height=44, on_click=accept))]
+                f"{turn['relative'] or 'I'} can do it after all", height=44, on_click=accept))]
         if state == "ask":
-            return f"Please answer for {turn['child']}", [buttons(
+            return f"Please answer for {turn['relative']}", [buttons(
                 main_button("Accept", accept, about), line_button("Decline", decline, about))]
         status = "Approved. You are on the rota" if turn["offer"] == "approved" else (
             "Accepted" if turn["answer"] == "accepted" else STATES["on"][0])
         return status, [buttons(
-            line_button(f"{turn['child'] or 'I'} can’t do this", decline, about))]
+            line_button(f"{turn['relative'] or 'I'} can’t do this", decline, about))]
