@@ -4,8 +4,8 @@ services:
     name: faithconnect
     runtime: python
     region: frankfurt
-    # Free, for trying it out. For real use, change it to 0.5c-512mb and add the email
-    # settings from the README, because the free plan sleeps and cannot send email.
+    # Free, and needs no bank card. It sleeps after 15 minutes without visitors, and can
+    # send email only through port 2525. The README has the settings for that.
     plan: free
     branch: main
     buildCommand: pip install -r requirements.txt -r mobile_app/requirements.txt
