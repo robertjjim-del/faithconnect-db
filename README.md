@@ -298,11 +298,23 @@ After 10 wrong passwords in 15 minutes, an account has to wait before the next t
 
 1. In the [Render dashboard](https://dashboard.render.com), choose **New**, then **Blueprint**, and connect this repository.
 2. Render asks for `DATABASE_URL`. Use the **Session pooler** address from **Connect** in Supabase. Its host ends in `pooler.supabase.com`. The direct address does not work from Render, which has no IPv6. Type it into Render only, never into a file in this repository.
-3. Create the service. When it is live, open its web address and sign in.
+3. Click **Deploy Blueprint**. When the service is live, open its web address and sign in.
 
-It starts on Render's free plan, for trying it out. The free service sleeps after 15 minutes without visitors and takes about a minute to wake. It cannot send email through ports 25, 465 or 587, so **Forgot Password** says that reset emails are not switched on.
+It uses Render's free plan, which needs no bank card. If Render asks for one, stop and check that `plan` in `render.yaml` is still `free`. The free service sleeps after 15 minutes without visitors and takes about a minute to wake.
 
-For real use, change `plan` in `render.yaml` to `0.5c-512mb`, which is a paid plan. Then add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `MAIL_FROM` under **Environment** in Render, with the same values as in your `.env`.
+### Email on the free plan
+
+Without a mail server, **Forgot Password** says that reset emails are not switched on, and people who register get no code. The free plan blocks ports 25, 465 and 587, so use a mail service that accepts port 2525. [Brevo](https://www.brevo.com) lists that port, and its free plan sends 300 emails a day. A password reset email sent this way from Render arrived on 2026-12-26. Under **Environment** in Render, add:
+
+| Setting | Value for Brevo |
+| :--- | :--- |
+| `SMTP_HOST` | `smtp-relay.brevo.com` |
+| `SMTP_PORT` | `2525` |
+| `SMTP_USERNAME` | The login shown under **SMTP** in [Brevo's SMTP settings](https://app.brevo.com/settings/keys/smtp). It is not always your own email address. |
+| `SMTP_PASSWORD` | An SMTP key from the same page, not an API key. |
+| `MAIL_FROM` | A sender that is verified in Brevo. |
+
+The app always encrypts the connection (STARTTLS), and sends nothing if the mail server refuses that. If Brevo answers "Unauthorized IP address", turn off the blocking of unknown addresses for SMTP keys in Brevo, under **Settings**, **Security**, **Authorized IPs**.
 
 Render makes up `SECRET_KEY` itself. Reset links use the service's own web address. If you add your own domain, set `RESET_LINK_BASE_URL` to `https://<your domain>/reset-password`.
 
