@@ -1,6 +1,6 @@
 -- Relatives: a father, mother, brother, sister or other relative in "My family".
 --
--- Not applied to the live database yet.
+-- Applied to the live database on 2026-12-26. Do not run it again.
 -- To undo it, run 2026-12-26_relatives_undo.sql.
 --
 -- Everything runs in one transaction, so an error leaves the database unchanged.
