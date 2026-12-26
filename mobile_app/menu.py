@@ -40,6 +40,12 @@ FOR_ADMINS = ("members", "register", "invite", "signups", "requests", "checks", 
 # `Menu` leaves out "change_church" for someone with one church.
 ABOUT_YOU = ("family", "listing", "change_church", "logout")
 
+# Small enough for "Family rota" to stay on one line on a narrow phone.
+BAR_THEME = ft.NavigationBarTheme(label_text_style={
+    ft.ControlState.SELECTED: ft.TextStyle(size=11, letter_spacing=0, color=INK),
+    ft.ControlState.DEFAULT: ft.TextStyle(size=11, letter_spacing=0, color=MUTED),
+})
+
 
 def badge(count: int, background=AMBER, ink=ft.Colors.WHITE) -> ft.Control:
     """How many things wait."""

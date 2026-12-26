@@ -13,6 +13,7 @@ from datetime import datetime
 from urllib.parse import quote, urlsplit
 
 import flet as ft
+import flet.canvas as cv
 import segno
 
 from church_screens import fact
@@ -25,12 +26,42 @@ from service_parts import DARK_BLUE, GREEN, PALE_BLUE, PALE_GREEN
 FAMILY = "family"
 
 
-def qr_picture(address: str, scale: int = 16) -> bytes:
-    """The code as a PNG picture, with the white edge that cameras need."""
+# The white edge that cameras need, and the colour of the code.
+EDGE, DARK = 4, "#14213D"
+
+
+def qr_code(address: str) -> segno.QRCode:
+    return segno.make(address, error="m", micro=False)
+
+
+def qr_picture(address: str, scale: int) -> bytes:
+    """The code as a PNG picture, to save."""
     out = io.BytesIO()
-    segno.make(address, error="m", micro=False).save(
-        out, kind="png", scale=scale, border=4, dark="#14213D", light="white")
+    qr_code(address).save(out, kind="png", scale=scale, border=EDGE, dark=DARK, light="white")
     return out.getvalue()
+
+
+def qr_drawing(address: str, size: float) -> ft.Control:
+    """The code on the screen, at most `size` wide.
+
+    It is drawn as shapes. Browsers show an `ft.Image` only at an https address or at
+    localhost, and a phone on the same Wi-Fi opens the app at a plain http one.
+    """
+    rows = [list(row) for row in qr_code(address).matrix_iter(border=EDGE)]
+    # Whole pixels, so that no thin lines show between the squares.
+    square = max(1, int(size // len(rows)))
+    marks = [
+        cv.Path.Rect(x * square, y * square, square, square)
+        for y, row in enumerate(rows) for x, is_dark in enumerate(row) if is_dark
+    ]
+    side = square * len(rows)
+    return ft.Semantics(
+        image=True, label="QR code to register",
+        content=ft.Container(
+            cv.Canvas([cv.Path(marks, paint=ft.Paint(color=DARK, anti_alias=False))],
+                      width=side, height=side),
+            width=side, height=side, bgcolor=ft.Colors.WHITE),
+    )
 
 
 def reach(address: str) -> str:
@@ -137,8 +168,7 @@ class SignupScreens:
         if found["is_open"]:
             address = self._address(found)
             body = [
-                ft.Image(src=qr_picture(address), width=230, height=230,
-                         semantics_label="QR code to register"),
+                qr_drawing(address, 230),
                 note("Scan to register as a member"),
                 ft.Text(address, size=13, color=MUTED, selectable=True,
                         text_align=ft.TextAlign.CENTER),
@@ -238,8 +268,7 @@ class SignupScreens:
             ],
             spacing=22 * unit, tight=True, expand=is_wide,
         )
-        code = ft.Image(src=qr_picture(self._address(self.big), 30), width=size, height=size,
-                        semantics_label="QR code to register")
+        code = qr_drawing(self._address(self.big), size)
         self.big_view.width, self.big_view.height = width, height
         self.big_view.padding = 40 * unit
         self.big_view.alignment = ft.Alignment.CENTER

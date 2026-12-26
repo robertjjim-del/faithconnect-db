@@ -15,7 +15,7 @@ from home_screen import HomeScreen
 from join_screens import JoinScreens, code_from_route
 from member_rota import MemberRota
 from member_screens import BLUE, INK, MUTED, NAVY, MemberScreens
-from menu import BAR, Menu
+from menu import BAR, BAR_THEME, Menu
 from my_rota import state_of
 from rota_screens import PersonPicker, RotaScreens
 from service_parts import WIDE
@@ -79,6 +79,7 @@ def reset_token_from_route(route: str | None) -> str | None:
 def main(page: ft.Page):
     page.title = "FaithConnect"
     page.theme_mode = ft.ThemeMode.LIGHT
+    page.theme = ft.Theme(navigation_bar_theme=BAR_THEME)
 
     # Mobile-friendly width when previewing on Windows
     page.window.width = 400
