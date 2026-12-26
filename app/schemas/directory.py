@@ -8,8 +8,6 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, EmailStr, Field, StringConstraints
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-# No spaces, such as "LON|UK|LND". It names one row of `city_lookup`.
-CityKey = Annotated[str, StringConstraints(pattern=r"^[^|]+\|[^|]+\|[^|]+$")]
 
 
 def _phone(value: str) -> str:
@@ -19,9 +17,17 @@ def _phone(value: str) -> str:
     return value
 
 
+def _town(value: str) -> str:
+    value = " ".join(value.split())
+    if not 2 <= len(value) <= 80 or not any(c.isalpha() for c in value):
+        raise ValueError("not a town")
+    return value
+
+
 def _postcode(value: str) -> str:
+    """Empty is allowed here, because some countries have no postcodes."""
     value = " ".join(value.upper().split())
-    if not re.fullmatch(r"[A-Z0-9 ]{3,10}", value):
+    if value and not re.fullmatch(r"[A-Z0-9][A-Z0-9 -]{2,9}", value):
         raise ValueError("not a postcode")
     return value
 
@@ -31,7 +37,9 @@ Phone = Annotated[str, AfterValidator(_phone)]
 
 class Address(BaseModel):
     line: Text
-    city: CityKey
+    town: Annotated[str, AfterValidator(_town)]
+    # A `countrycode` in `country_lookup`, such as "UK".
+    country: Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")]
     postcode: Annotated[str, AfterValidator(_postcode)]
 
 

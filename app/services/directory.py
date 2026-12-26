@@ -32,7 +32,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.schemas.directory import (
-    Address,
     Approval,
     Details,
     FamilyMemberDetails,
@@ -40,6 +39,7 @@ from app.schemas.directory import (
     ListingUpdate,
     NewFamilyMember,
 )
+from app.services import places
 from app.services.roles import MEMBER_ROLE_NAME
 
 
@@ -191,7 +191,7 @@ def my_listing(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
         # They registered with the QR code, so nobody else entered anything.
         "is_own_entry": False,
         "children": [],
-        "cities": _cities(db),
+        **places.choices(db, tenant_id),
         **_no_details(),
     }
     if party_id is None:
@@ -292,7 +292,7 @@ def admin_family(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
         "party_id": party_id,
         "members": members,
         "accounts": [a for a in _accounts(db, tenant_id) if a["user_id"] not in in_family],
-        "cities": _cities(db),
+        **places.choices(db, tenant_id),
     }
 
 
@@ -375,7 +375,7 @@ def my_family(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
         "is_under_18": party_id is not None and _person(db, tenant_id, party_id)["isunder18"],
         "members": members,
         "sharing": sharing(db, tenant_id, user_id),
-        "cities": _cities(db),
+        **places.choices(db, tenant_id),
     }
 
 
@@ -498,7 +498,6 @@ def family_requests(db: Session, tenant_id: str) -> dict[str, Any]:
     ).mappings().all()
     links = _links(db, tenant_id)
     accounts = _accounts(db, tenant_id)
-    city_names = {city["key"]: city["name"] for city in _cities(db)}
     requests = []
     for row in rows:
         asked_by = row["asked_by"] and _party_of_user(db, tenant_id, str(row["asked_by"]))
@@ -511,8 +510,6 @@ def family_requests(db: Session, tenant_id: str) -> dict[str, Any]:
         if change:
             view["changed_at"] = change["changed_at"]
         new = change and change["details"]
-        if new and new["address"]:
-            new["address"]["city_name"] = city_names.get(new["address"]["city"], "")
         requests.append({
             **view,
             "kind": "add" if change is None else "change" if new else "remove",
@@ -642,7 +639,12 @@ def _change_of(db: Session, party_id: int) -> dict[str, Any] | None:
         ),
         {"id": party_id},
     ).mappings().first()
-    return dict(row) if row else None
+    if row is None:
+        return None
+    change = dict(row)
+    if change["details"] and change["details"]["address"]:
+        change["details"]["address"] = places.describe(db, change["details"]["address"])
+    return change
 
 
 def _save_change(
@@ -917,20 +919,20 @@ def _details(db: Session, party_id: int) -> dict[str, Any]:
     details |= {row.kind: row.contactvalue for row in contacts}
     address = db.execute(
         text(
-            "SELECT a.address1, a.address2, a.pincode, a.citynamecode, a.countrycode, a.statecode, "
-            "c.cityname FROM public.address a "
+            "SELECT a.address1, a.address2, a.pincode, a.countrycode, c.cityname "
+            "FROM public.address a "
             "JOIN public.city_lookup c USING (citynamecode, countrycode, statecode) "
             "WHERE a.partyid = :id ORDER BY a.addressid LIMIT 1"
         ),
         {"id": party_id},
     ).first()
     if address:
-        details["address"] = {
+        details["address"] = places.describe(db, {
             "line": ", ".join(filter(None, (address.address1, address.address2))),
-            "city": f"{address.citynamecode}|{address.countrycode}|{address.statecode}",
-            "city_name": address.cityname,
+            "town": address.cityname or "",
+            "country": address.countrycode,
             "postcode": address.pincode,
-        }
+        })
     choice = db.execute(
         text(
             "SELECT islisted AS is_listed, showmobile AS show_mobile, showemail AS show_email, "
@@ -942,9 +944,7 @@ def _details(db: Session, party_id: int) -> dict[str, Any]:
 
 
 def _address_text(address: dict[str, Any] | None) -> str | None:
-    if not address:
-        return None
-    return f"{address['line']}, {address['city_name']} {address['postcode']}"
+    return address["text"] if address else None
 
 
 def _admin_view(db: Session, tenant_id: str, member: FamilyMember) -> dict[str, Any]:
@@ -1022,16 +1022,6 @@ def _accounts(db: Session, tenant_id: str) -> list[dict[str, str]]:
     return [
         {"user_id": a["userid"], "name": _user_name(a), "username": a["username"]} for a in rows
     ]
-
-
-def _cities(db: Session) -> list[dict[str, str]]:
-    rows = db.execute(
-        text(
-            "SELECT citynamecode || '|' || countrycode || '|' || statecode AS key, cityname AS name "
-            "FROM public.city_lookup WHERE cityname IS NOT NULL ORDER BY countrycode DESC, cityname"
-        )
-    )
-    return [dict(row) for row in rows.mappings()]
 
 
 # ==============================================================================
@@ -1405,10 +1395,10 @@ def _save_details(db: Session, party_id: int, details: Details, by: str) -> None
         save_contact(db, party_id, kind, stored[kind.lower()], value, by)
     address = details.address.model_dump() if details.address else None
     old = stored["address"]
-    if address == (old and {key: old[key] for key in ("line", "city", "postcode")}):
+    if address == (old and {key: old[key] for key in address or ()}):
         return
     if details.address:
-        _save_address(db, party_id, details.address, is_new=old is None, by=by)
+        places.store_address(db, party_id, details.address, is_new=old is None, by=by)
     else:
         db.execute(text("DELETE FROM public.address WHERE partyid = :id"), {"id": party_id})
 
@@ -1439,48 +1429,6 @@ def save_contact(
             "FROM public.partycontacttype WHERE contacttype = :kind"
         )
     db.execute(text(sql), {"id": party_id, "kind": kind, "value": value, "by": by})
-
-
-def _save_address(
-    db: Session, party_id: int, address: Address, is_new: bool, by: str
-) -> None:
-    city, country, state = address.city.split("|")
-    params = {
-        "id": party_id, "line": address.line, "postcode": address.postcode,
-        "city": city, "country": country, "state": state, "by": by,
-    }
-    known = db.execute(
-        text(
-            "SELECT 1 FROM public.city_lookup "
-            "WHERE citynamecode = :city AND countrycode = :country AND statecode = :state"
-        ),
-        params,
-    ).first()
-    if known is None:
-        raise DirectoryRefusedError("Please choose the town or city from the list.")
-    # An address needs its postcode in the lookup table, which starts almost empty.
-    db.execute(
-        text(
-            "INSERT INTO public.pincode_lookup "
-            "(pincode, statecode, citynamecode, countrycode, createdby) "
-            "VALUES (:postcode, :state, :city, :country, CAST(:by AS uuid)) ON CONFLICT DO NOTHING"
-        ),
-        params,
-    )
-    if is_new:
-        sql = (
-            "INSERT INTO public.address "
-            "(partyid, address1, pincode, statecode, citynamecode, countrycode, createdby) "
-            "VALUES (:id, :line, :postcode, :state, :city, :country, CAST(:by AS uuid))"
-        )
-    else:
-        # `line` already holds both parts of the old address, so address2 is emptied.
-        sql = (
-            "UPDATE public.address SET address1 = :line, address2 = NULL, pincode = :postcode, "
-            "statecode = :state, citynamecode = :city, countrycode = :country, "
-            "lastupdateddate = now(), lastupdatedby = CAST(:by AS uuid) WHERE partyid = :id"
-        )
-    db.execute(text(sql), params)
 
 
 def _save_choice(

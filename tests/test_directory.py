@@ -15,7 +15,7 @@ from tests.test_auth_security import (  # noqa: F401
     login,
 )
 
-ADDRESS = {"line": "12 Example Street", "city": "LON|UK|LND", "postcode": "ab1 2cd"}
+ADDRESS = {"line": "12 Example Street", "town": "London", "country": "UK", "postcode": "ab1 2cd"}
 SHOWN = "12 Example Street, London AB1 2CD"
 AGREED = {"is_listed": True, "how_agreed": "In person", "agreed_date": "2026-12-20"}
 ANITA = {
@@ -253,8 +253,8 @@ def test_removing_a_husband_or_wife_with_a_login_keeps_their_listing(church):
 def test_shown_details_must_be_entered(church):
     assert "mobile number" in church.joseph(
         "PUT", "/directory/me", {"is_listed": True, "is_adult": True, "show_mobile": True}, 409)
-    bad_city = {"is_adult": True, "address": {**ADDRESS, "city": "X|Y|Z"}}
-    assert "from the list" in church.joseph("PUT", "/directory/me", bad_city, 409)
+    bad_country = {"is_adult": True, "address": {**ADDRESS, "country": "ZZ"}}
+    assert "from the list" in church.joseph("PUT", "/directory/me", bad_country, 409)
     for wrong in ({"mobile": "call me"}, {"email": "nope"}, {"address": {**ADDRESS, "postcode": "?"}}):
         response = church.joseph.client.put(
             "/directory/me", json=wrong, headers=church.joseph.headers)
@@ -498,7 +498,7 @@ def test_a_change_waits_for_an_admin(church, db):
 
     request = church.requests()["Anita"]
     assert (request["kind"], request["mobile"], request["new"]["mobile"], request["requested_by"],
-            request["new"]["address"]["city_name"]) == (
+            request["new"]["address"]["town"]) == (
         "change", "07700 900187", "07700 900188", "Joseph Fernandes", "London")
     # A second change replaces the first, and the admin has to look again.
     church.joseph("PUT", path, {**changed, "mobile": "07700 900189"})
@@ -562,8 +562,8 @@ def test_who_may_change_a_family(church, db):
     church.grace("DELETE", f"{path}/change", expect=404)
     # A mistake is shown to the member, and nothing is sent.
     assert "how and when" in church.joseph("PUT", path, {**ANITA, "how_agreed": ""}, expect=409)
-    bad_city = {**ANITA, "address": {**ADDRESS, "city": "X|Y|Z"}}
-    assert "from the list" in church.joseph("PUT", path, bad_city, expect=409)
+    bad_country = {**ANITA, "address": {**ADDRESS, "country": "ZZ"}}
+    assert "from the list" in church.joseph("PUT", path, bad_country, expect=409)
     assert church.requests() == {}
     # An admin does not need a request, and removing someone closes an open one.
     church.joseph("PUT", path, ANITA)

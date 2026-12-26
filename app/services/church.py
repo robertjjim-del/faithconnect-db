@@ -10,7 +10,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.schemas.church import ChurchDetails
-from app.services.directory import _address_text, _cities, _details, _save_address, save_contact
+from app.services import places
+from app.services.directory import _address_text, _details, save_contact
 from app.services.errors import RefusedError
 from app.services.people import church_party, church_party_for_change
 
@@ -34,7 +35,7 @@ def details(db: Session, tenant_id: str) -> dict[str, Any]:
     }
 
 
-def options(db: Session) -> dict[str, Any]:
+def options(db: Session, tenant_id: str) -> dict[str, Any]:
     """The choices in the form."""
     religions = db.execute(
         text(
@@ -52,13 +53,13 @@ def options(db: Session) -> dict[str, Any]:
     return {
         "religions": [dict(r) for r in religions],
         "denominations": [dict(d) for d in denominations],
-        "cities": _cities(db),
+        **places.choices(db, tenant_id),
     }
 
 
 def save(db: Session, tenant_id: str, by: str, new: ChurchDetails) -> dict[str, Any]:
     party_id = church_party_for_change(db, tenant_id, by)
-    _save_profile(db, party_id, new, by)
+    _save_profile(db, tenant_id, party_id, new, by)
     stored = _contacts(db, party_id)
     for kind in CONTACTS:
         save_contact(db, party_id, kind, stored[kind.lower()], getattr(new, kind.lower()), by)
@@ -67,7 +68,7 @@ def save(db: Session, tenant_id: str, by: str, new: ChurchDetails) -> dict[str, 
     if address is None:
         db.execute(text("DELETE FROM public.address WHERE partyid = :id"), {"id": party_id})
     elif address != (old and {key: old[key] for key in address}):
-        _save_address(db, party_id, new.address, is_new=old is None, by=by)
+        places.store_address(db, party_id, new.address, is_new=old is None, by=by)
     db.commit()
     return details(db, tenant_id)
 
@@ -122,8 +123,8 @@ def _contacts(db: Session, party_id: int | None) -> dict[str, str | None]:
     return {kind.lower(): found.get(kind.lower()) for kind in CONTACTS}
 
 
-def _save_profile(db: Session, party_id: int, new: ChurchDetails, by: str) -> None:
-    choices = options(db)
+def _save_profile(db: Session, tenant_id: str, party_id: int, new: ChurchDetails, by: str) -> None:
+    choices = options(db, tenant_id)
     if new.religion_id not in [r["id"] for r in choices["religions"]]:
         raise RefusedError("Please choose the religion from the list.")
     if new.denomination_id is not None and (new.denomination_id, new.religion_id) not in [

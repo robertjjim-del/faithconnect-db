@@ -168,9 +168,9 @@ erDiagram
 | Compliance | `ref_individual_compliancecheck` | Lookup of vetting check levels (Basic, Standard, Enhanced). |
 | Locations | `address` | Physical street addresses of a `party`, linked to postcode/city/state/country lookup values. |
 | Locations | `pincode_lookup` | Lookup of postcodes/pincodes mapped to city, state, and country. |
-| Locations | `city_lookup` | Lookup of cities mapped to state and country. |
+| Locations | `city_lookup` | Cities mapped to state and country. Towns that people type are added here. |
 | Locations | `state_lookup` | Lookup of states or regions mapped to country. |
-| Locations | `country_lookup` | Lookup of countries (e.g., UK, IN). |
+| Locations | `country_lookup` | Every country, for the Country field in addresses. The codes are ISO 3166, except UK. |
 
 ---
 
@@ -204,7 +204,9 @@ Members open **Church directory** to search for people in their own church, and 
 - Nobody is listed until they agree. For someone without a login, the admin records how and when they agreed. Someone with a login chooses for themselves, and an admin can only hide them.
 - Under 18s appear by first name only, on their parents' page, and only if a parent agreed. Their contact details are not stored.
 - A new login gets its `party` record at once. An older login may get it the first time its family or listing is saved. A person in two churches has one record in each.
-- Towns come from `city_lookup`. Add a row there to offer another town. Postcodes are added to `pincode_lookup` as they are entered.
+- In an address, the country is chosen from `country_lookup`, which has every country (from [GeoNames](https://www.geonames.org), CC BY 4.0), and the town and postcode are typed. The rules are in `app/services/places.py`, and the same fields are in the church details.
+- A typed town that is in `city_lookup` for that country uses that row. Any other is added there with the region OTHER. Postcodes are added to `pincode_lookup` as they are entered, and can be left out in countries that have none.
+- A new address starts with the country of the church. Addresses outside the United Kingdom are shown with their country.
 
 ## One Record for Each Person
 
