@@ -6,7 +6,7 @@ Created on Wed May 20 21:54:56 2026
 """
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -14,7 +14,7 @@ from app.core.logger import get_logger
 from app.core.security import create_token, hash_password, verify_password
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
-from app.services.roles import get_user_tenant_role
+from app.services.roles import get_user_tenant_role, list_churches
 
 # ==============================================================================
 # Module Logger
@@ -133,9 +133,28 @@ class AuthService:
         user.lastlogindate = datetime.now(timezone.utc)
         self.db.commit()
         self.db.refresh(user)
+        logger.info("User logged in userid=%s", user.userid)
+        return self._session(user)
 
+    def switch_church(self, user_id: str, tenant_id: str, expires: int) -> dict | None:
+        """Return the session of a signed-in user in another of their churches.
+
+        None if they do not belong to it. It ends at `expires`, like the one before it.
+        """
+        if get_user_tenant_role(self.db, user_id, tenant_id)["tenant_name"] is None:
+            return None
+        left = datetime.fromtimestamp(expires, timezone.utc) - datetime.now(timezone.utc)
+        return self._session(self.repo.get_by_id(user_id), tenant_id, left)
+
+    def _session(
+        self, user: User, tenant_id: str | None = None, lifetime: timedelta | None = None
+    ) -> dict:
+        """The user's details, their role in one church, and a token for that church.
+
+        Without `tenant_id` it is the first church. `churches` lets the app ask which one.
+        """
         user_id = str(user.userid)
-        membership = get_user_tenant_role(self.db, user_id=user_id)
+        membership = get_user_tenant_role(self.db, user_id=user_id, tenant_id=tenant_id)
         token = create_token(
             {
                 "sub": user_id,
@@ -144,10 +163,9 @@ class AuthService:
                 "tid": membership["tenant_id"],
                 "role": membership["role"],
                 "role_name": membership["role_name"],
-            }
+            },
+            lifetime,
         )
-
-        logger.info("User logged in userid=%s", user.userid)
         return {
             "user": {
                 "userid": user_id,
@@ -159,6 +177,7 @@ class AuthService:
             "tenant_name": membership["tenant_name"],
             "role": membership["role"],
             "role_name": membership["role_name"],
+            "churches": list_churches(self.db, user_id),
             "token": token,
             "token_type": "bearer",
         }

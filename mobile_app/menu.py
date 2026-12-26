@@ -29,6 +29,7 @@ ITEMS = {
     "church": ("Church details", ft.Icons.CHURCH_OUTLINED),
     "family": ("My family", ft.Icons.FAMILY_RESTROOM),
     "listing": ("My directory listing", ft.Icons.LOCK_OUTLINE),
+    "change_church": ("Change church", ft.Icons.SWAP_HORIZ),
     "logout": ("Log out", ft.Icons.LOGOUT),
 }
 BAR = ("home", "services", "rota", "family_rota", "more")
@@ -36,7 +37,8 @@ BAR = ("home", "services", "rota", "family_rota", "more")
 TOP = ("home", "services", "rota", "family_rota", "directory")
 FOR_ADMINS = ("members", "register", "invite", "signups", "requests", "checks", "roles",
               "duplicates", "church")
-ABOUT_YOU = ("family", "listing", "logout")
+# `Menu` leaves out "change_church" for someone with one church.
+ABOUT_YOU = ("family", "listing", "change_church", "logout")
 
 
 def badge(count: int, background=AMBER, ink=ft.Colors.WHITE) -> ft.Control:
@@ -64,6 +66,7 @@ class Menu:
 
     def clear(self):
         self.at, self.is_admin, self.church = "home", False, ""
+        self.has_churches = False
         # How many things wait on a screen.
         self.counts: dict[str, int] = {}
 
@@ -100,7 +103,8 @@ class Menu:
 
     def _groups(self) -> list[tuple[str, tuple]]:
         return [*([("Looking after the church", FOR_ADMINS)] if self.is_admin else []),
-                ("About you", ABOUT_YOU)]
+                ("About you", tuple(key for key in ABOUT_YOU
+                                    if self.has_churches or key != "change_church"))]
 
     def _item(self, key: str, row: ft.Control, **options) -> ft.Control:
         """`row` as a button, with words for people who use a screen reader."""

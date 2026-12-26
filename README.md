@@ -214,7 +214,8 @@ An admin turns on **Accept new sign-ups** under **Invite by QR code**, and share
 
 - The app checks that the email address is written correctly and that its domain receives email. If `SMTP_HOST` is set, it also sends a 6-digit code, and nothing is stored until the person enters it. Without `SMTP_HOST` there is no code, and the admin sees **Email confirmed: No**.
 - Before approving, the admin is asked about everyone in the church with a similar name or the same mobile or email, as under **Add a login**.
-- The page never says that an address has a login already. The owner is told by email, and the admin in the list.
+- The page never says that an address has a login already, unless a code has shown that it is theirs. The owner is told by email, and the admin in the list.
+- Someone who has a login at another church registers in the same way. After the approval that login, with its own password, opens both churches. The password typed on the page is not used. When they sign in, the app asks which church to open (`mobile_app/church_choice.py`), and **Change church** in the menu opens the other one (`POST /switch-church`).
 - Under 18s can't register. Everyone gets the "Member" role.
 - **Make a new code** stops the old one at once.
 - The code holds the address the admin has open. A code made at `localhost` works only on that computer, so open the app at an address phones can reach first.

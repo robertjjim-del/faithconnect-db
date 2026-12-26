@@ -74,6 +74,7 @@ def get_current_user(
             "tenant_id": claims.get("tid") or claims.get("tenant_id"),
             "role": claims.get("role"),
             "role_name": claims.get("role_name"),
+            "expires": claims["exp"],
         }
     except ExpiredSignatureError as exc:
         raise HTTPException(

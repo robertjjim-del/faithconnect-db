@@ -123,14 +123,18 @@ def send_invite_email(to_email: str, link: str, church: str, days: int) -> None:
     )
 
 
-def send_join_number_email(to_email: str, church: str, number: str, minutes: int) -> None:
+def send_join_number_email(
+    to_email: str, church: str, number: str, minutes: int, has_login: bool
+) -> None:
     """Send the number that proves that an email address belongs to whoever registers."""
     _send(
         to_email,
         f"{number} is your FaithConnect code",
         f"Your code to register with {church} is:\n\n{number}\n\n"
         f"Enter it on the page where you registered. It works for {minutes} minutes.\n\n"
-        "If you did not register, you can safely ignore this email.",
+        + ("You already have a FaithConnect login from another church. Keep using it and its "
+           "password. The password you typed just now is not used.\n\n" if has_login else "")
+        + "If you did not register, you can safely ignore this email.",
         "(a code to register)",
     )
 
@@ -141,7 +145,7 @@ def send_known_login_email(to_email: str, church: str) -> None:
         to_email,
         "You already have a FaithConnect login",
         f"Someone registered with {church} using this email address, which already has a "
-        "FaithConnect login. So you do not need to register again.\n\n"
+        "login for this church. So you do not need to register again.\n\n"
         "Open the app and sign in with this email address. If you forgot your password, tap "
         "Forgot Password. If you can't get in, please ask your church admin.\n\n"
         "If this was not you, you can safely ignore this email.",
@@ -149,7 +153,7 @@ def send_known_login_email(to_email: str, church: str) -> None:
     )
 
 
-def send_approved_email(to_email: str, church: str) -> None:
+def send_approved_email(to_email: str, church: str, had_login: bool) -> None:
     """Tell someone who registered that they can sign in."""
     where = app_url()
     _send(
@@ -157,8 +161,10 @@ def send_approved_email(to_email: str, church: str) -> None:
         f"You can now sign in to {' '.join(church.split())}",
         f"{church} approved your registration.\n\n"
         + (f"Sign in here:\n{where}\n\n" if where else "Open the app to sign in.\n\n")
-        + "Use this email address and the password you chose when you registered. You will then "
-        "check your details, and choose what other members can see.",
+        + ("Use the FaithConnect login and password you already have. The app then asks which "
+           "church to open. " if had_login else
+           "Use this email address and the password you chose when you registered. ")
+        + "You will then check your details, and choose what other members can see.",
         "(registration approved)",
     )
 
