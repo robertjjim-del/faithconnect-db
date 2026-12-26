@@ -498,17 +498,29 @@ def test_a_wife_who_is_not_approved_yet(rota, church, db):  # noqa: F811
     assert [t["relative"] for t in church.joseph("GET", "/my-rota")] == ["Anita"]
 
 
+def share(*people):
+    """Everyone agrees to share jobs with everyone who can."""
+    for who in people:
+        for other in who("GET", "/directory/sharing"):
+            who("PUT", f"/directory/my-family/{other['party_id']}/sharing", {"is_sharing": True})
+
+
 def test_a_grown_up_child_without_a_login(rota, church):  # noqa: F811
     job = rota.job(2)
     church.add(church.joseph, {**MARIA, "is_under_18": False, "has_no_contact": True})
     church.add(church.joseph, {"relationship": "child", "user_id": church.grace.id})
     for name in ("Maria Fernandes", "Grace Okafor", "Joseph Fernandes"):
         rota.put(name, job)
-    # Grace has a login, so only she answers. A child never answers for a parent.
+    # Grace has a login, so only she answers, and both have to agree first.
+    assert [t["relative"] for t in church.joseph("GET", "/my-rota")] == [None, "Maria"]
+    share(church.joseph, church.grace)
     turns = church.joseph("GET", "/my-rota")
     assert [(t["relative"], t["can_answer"]) for t in turns] == [
         (None, True), ("Grace", False), ("Maria", True)]
-    assert [t["relative"] for t in church.grace("GET", "/my-rota")] == [None]
+    # It works both ways. She sees his jobs, but never answers for a parent.
+    turns_of_grace = church.grace("GET", "/my-rota")
+    assert [(t["relative"], t["can_answer"]) for t in turns_of_grace] == [
+        (None, True), ("Joseph", False)]
     turns = church.joseph("PUT", f"/my-rota/{job}/{turns[2]['party_id']}/{SOON}",
                           {"is_accepted": False, "note": "Exams"})
     assert turns[2]["answer"] == "declined"
@@ -521,6 +533,7 @@ def test_a_father_with_and_without_a_login(rota, church):  # noqa: F811
     church.add(church.joseph, {"relationship": "sister", "user_id": church.grace.id})
     for name in ("Thomas Fernandes", "Grace Okafor"):
         rota.put(name, job)
+    share(church.joseph, church.grace)
     grace, thomas = church.joseph("GET", "/my-rota")
     assert (grace["relative"], grace["has_login"], grace["can_answer"]) == ("Grace", True, False)
     assert (thomas["relative"], thomas["has_login"], thomas["can_answer"]) == ("Thomas", False, True)
@@ -531,8 +544,74 @@ def test_a_father_with_and_without_a_login(rota, church):  # noqa: F811
 
     assert "only answer for" in decline(church.joseph, grace, 404)
     assert [t["answer"] for t in decline(church.joseph, thomas)] == [None, "declined"]
-    # What Grace declines is her own business, so it only disappears.
+    # Joseph sees that Grace declined, but not why.
     assert [t["note"] for t in decline(church.grace, grace)] == ["Away"]
-    assert [t["relative"] for t in church.joseph("GET", "/my-rota")] == ["Thomas"]
-    # Grace has not added Joseph, so she sees only her own.
-    assert [t["relative"] for t in church.grace("GET", "/my-rota")] == [None]
+    seen, _ = church.joseph("GET", "/my-rota")
+    assert (seen["relative"], seen["answer"], seen["note"], seen["can_answer"]) == (
+        "Grace", "declined", None, False)
+
+
+def test_sharing_jobs_needs_both(rota, church):  # noqa: F811
+    """Joseph adds his father, who has a login. Neither sees the other's jobs before both agree."""
+    job = rota.job(2)
+    church.ask(church.joseph, THOMAS)
+    church.approve("Thomas", login=church.grace)
+    for name in ("Joseph Fernandes", "Grace Okafor"):
+        rota.put(name, job)
+
+    def seen(who):
+        return [t["relative"] for t in who("GET", "/my-rota")]
+
+    def answer(who, other, is_sharing, expect=None):
+        return who("PUT", f"/directory/my-family/{other['party_id']}/sharing",
+                   {"is_sharing": is_sharing}, expect)
+
+    # Joseph agreed by adding him, so only his father is asked.
+    father, = church.joseph("GET", "/directory/sharing")
+    son, = church.grace("GET", "/directory/sharing")
+    assert (father["relationship"], father["i_share"], father["they_share"], father["is_asked"]) == (
+        "father", True, False, False)
+    assert (son["name"], son["has_me_as"], son["i_share"], son["they_share"], son["is_asked"]) == (
+        "Joseph Fernandes", "father", None, True, True)
+    assert (seen(church.joseph), seen(church.grace)) == ([None], [None])
+
+    # Joseph can't tell a "no" from no answer.
+    answer(church.grace, son, False)
+    assert church.joseph("GET", "/directory/sharing") == [father]
+    assert (seen(church.joseph), seen(church.grace)) == ([None], [None])
+
+    family = answer(church.grace, son, True)
+    assert (family["members"], family["sharing"][0]["i_share"]) == ([], True)
+    assert (seen(church.joseph), seen(church.grace)) == ([None, "Grace"], [None, "Joseph"])
+
+    # Either can stop it, for both.
+    answer(church.joseph, father, False)
+    assert (seen(church.joseph), seen(church.grace)) == ([None], [None])
+    assert church.admin("GET", "/directory/sharing") == []
+    answer(church.admin, son, True, 404)
+
+
+def test_adding_each_other_and_being_added_by_an_admin(rota, church):  # noqa: F811
+    church.add(church.joseph, {"relationship": "sister", "user_id": church.grace.id})
+    # Neither asked for it, so both are asked.
+    for who in (church.joseph, church.grace):
+        assert [p["is_asked"] for p in who("GET", "/directory/sharing")] == [True]
+    # Adding him herself is her answer. He is still one person, linked twice.
+    church.ask(church.grace, {**THOMAS, "relationship": "brother"})
+    church.approve("Thomas", login=church.joseph)
+    joseph, = church.grace("GET", "/directory/sharing")
+    assert (joseph["relationship"], joseph["has_me_as"], joseph["i_share"]) == (
+        "brother", "sister", True)
+    grace, = church.joseph("GET", "/directory/sharing")
+    assert (grace["they_share"], grace["is_asked"]) == (True, True)
+    # A "no" is one answer for both links, and then she is not asked in vain.
+    church.joseph("PUT", f"/directory/my-family/{grace['party_id']}/sharing", {"is_sharing": False})
+    joseph, = church.grace("GET", "/directory/sharing")
+    assert (joseph["they_share"], joseph["is_asked"]) == (False, False)
+
+
+def test_a_husband_and_wife_are_not_asked(rota, church):  # noqa: F811
+    church.add(church.joseph, {"relationship": "wife", "user_id": church.grace.id})
+    rota.put("Grace Okafor", rota.job(2))
+    assert church.joseph("GET", "/directory/sharing") == []
+    assert [t["relative"] for t in church.joseph("GET", "/my-rota")] == ["Grace"]

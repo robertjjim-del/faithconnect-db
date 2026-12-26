@@ -501,7 +501,9 @@ CREATE TABLE public.partyrelationship (
     createdby uuid,
     lastupdateddate timestamp with time zone,
     lastupdatedby uuid,
-    relationname character varying(40)
+    relationname character varying(40),
+    isparentsharing boolean,
+    ischildsharing boolean
 );
 
 

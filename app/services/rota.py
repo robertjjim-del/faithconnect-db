@@ -426,10 +426,10 @@ def my_rota(
 ) -> list[dict[str, Any]]:
     """When the member and their family serve, from today or `since` on.
 
-    The family is everyone in "My family" who is approved. The member answers for the
-    children under 18 and the adults without a login. An adult with a login answers for
-    themselves (`has_login`), so the member sees only what they are on the rota for, and
-    never that they declined.
+    The family is the husband or wife, the children under 18, the adults without a login
+    in "My family", and relatives with a login if both agreed to share jobs. The member
+    answers for the children and the adults without a login. An adult with a login answers
+    for themselves (`has_login`). The member sees that they declined, but not why.
 
     Each entry has the names of the others doing the same job. For someone else in the
     family, `relative` is their first name. `answer` is what a parent said, and is empty
@@ -497,12 +497,7 @@ def my_rota(
             "can_answer": whose not in with_login and (whose != me or not is_under_18),
         })
 
-    declined = {
-        (row.job_id, row.day, row.partyid) for row in rows if row.isaccepted is False
-    }
     for row in rows:
-        if row.whose in with_login and (row.job_id, row.day, row.whose) in declined:
-            continue
         turn = entry(row, row.whose)
         if row.partyid == row.whose:
             turn["answer"] = _answer(row.isunder18, row.isaccepted)

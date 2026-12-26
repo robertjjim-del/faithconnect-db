@@ -22,6 +22,8 @@ RELATIONSHIPS = {
 # The ones in a member's own household. The others are listed apart, and are adults.
 HOUSEHOLD = ("husband", "wife", "child")
 NO_LOGIN = "none"
+SHARING = ("If you both agree, you see each other’s jobs in Family rota. That includes a job one of "
+           "you declines, but not the reason. You can change this in My family at any time.")
 
 
 def find_people(people: list[dict], search: str) -> list[dict]:
@@ -41,6 +43,29 @@ def family_title(family: dict) -> str:
 def relationship_of(person: dict) -> str:
     """Such as "Father", or what someone wrote for another relative."""
     return person["relationship_name"] or RELATIONSHIPS[person["relationship"]]
+
+
+def sharing_reason(person: dict) -> str:
+    """How someone in `GET /directory/sharing` is linked to the member."""
+    if not person["has_me_as"]:
+        kind = person["relationship"]
+        return f"Is in your family as your {'relative' if kind == 'other' else kind}"
+    kind = person["relationship_name"] or {
+        "child": "son or daughter", "other": "relative"}.get(person["has_me_as"], person["has_me_as"])
+    return f"Has you in their family as their {kind[0].lower() + kind[1:]}"
+
+
+def sharing_question(person: dict) -> str:
+    return f"Share your jobs with {person['first_name']}, and see theirs?"
+
+
+def sharing_state(person: dict) -> str:
+    if person["i_share"] and person["they_share"]:
+        return "you see each other’s jobs"
+    if person["is_asked"]:
+        return "please answer about sharing jobs"
+    return f"waiting for {person['first_name']} to agree" if person["i_share"] else (
+        "not sharing jobs")
 
 
 def parse_date(value: str) -> date | None:
@@ -319,6 +344,8 @@ class DirectoryScreens:
         self.admin_user: str | None = None
         self.admin_family: dict = {}
         self.requests: list[dict] = []
+        # Those the member can share jobs with, by `party_id`.
+        self.sharing: dict[int, dict] = {}
         self.accounts: list[dict] = []
         # Where the form goes back to: "admin_family", "my_family" or "requests".
         self.form_parent = ""
@@ -376,7 +403,7 @@ class DirectoryScreens:
     def clear(self):
         """Forget everything, so the next person to sign in starts fresh."""
         self.people, self.requests, self.accounts = [], [], []
-        self.admin_user, self.admin_family = None, {}
+        self.admin_user, self.admin_family, self.sharing = None, {}, {}
         self.search.value = ""
         self._draw_search()
         for view in self.views[1:]:
@@ -666,14 +693,19 @@ class DirectoryScreens:
                 ft.Text("You are under 18, so a parent adds your family.", size=16, color=MUTED)
             ]
             return True
+        self.sharing = {p["party_id"]: p for p in family["sharing"]}
+
+        def about(m: dict) -> str:
+            if m["party_id"] in self.sharing and not request_text(m):
+                return sharing_state(self.sharing[m["party_id"]])
+            return request_text(m) or (
+                "manages their own details" if m["has_login"] and not m["is_under_18"]
+                else "approved")
+
         def group(name: str, is_household: bool) -> list[ft.Control]:
             rows = [
                 person_row(
-                    m["name"],
-                    f"{relationship_of(m)}, "
-                    + (request_text(m)
-                       or ("manages their own details" if m["has_login"] and not m["is_under_18"]
-                           else "approved")),
+                    m["name"], f"{relationship_of(m)}, {about(m)}",
                     lambda _e, m=m: self._open_own(family, m),
                 )
                 for m in family["members"]
@@ -683,6 +715,14 @@ class DirectoryScreens:
 
         groups = [*group("Husband or wife, and children", True),
                   *group("Parents and other relatives", False)]
+        in_family = {m["party_id"] for m in family["members"]}
+        others = [p for p in family["sharing"] if p["party_id"] not in in_family]
+        if others:
+            groups += [heading("Has you in their family"), ft.Column([
+                person_row(p["name"], sharing_state(p).capitalize(),
+                           lambda _e, p=p: self._open_sharing(p))
+                for p in others
+            ], spacing=0)]
         self.my_family_view.controls = [
             ft.Text(
                 "Add your husband or wife, children, parents and other relatives. Tap someone to "
@@ -718,11 +758,43 @@ class DirectoryScreens:
                     "They have their own app login, so they choose what to show and you can’t "
                     "change their details. You can still ask to remove them from your family."
                 ),
+                *self._sharing_box(self.sharing.get(person["party_id"])),
                 self._ask_removal_button(person),
             ]
         else:
             self._draw_form(family, person)
         self.on_open_form("Family member")
+
+    def _open_sharing(self, person: dict):
+        """Someone who has the member in their family, but is not in the member's own."""
+        self.form_view.controls = [
+            ft.Text(person["name"], size=22, weight=ft.FontWeight.BOLD, color=INK),
+            ft.Text(sharing_reason(person), size=16, color=MUTED),
+            *self._sharing_box(person),
+            note("If this is not right, please tell your church admin."),
+        ]
+        self.on_open_form("Family member")
+
+    def _sharing_box(self, person: dict | None) -> list[ft.Control]:
+        """The question or the switch about sharing jobs, for an adult with a login."""
+        if person is None:
+            return []
+        path = f"/directory/my-family/{person['party_id']}/sharing"
+
+        def send(is_sharing: bool):
+            return self.in_background(
+                lambda _e: self._send("PUT", path, {"is_sharing": is_sharing}))
+
+        if person["i_share"] is None:
+            return [card(
+                ft.Text(sharing_question(person), size=16, color=INK), note(SHARING),
+                primary_button("Yes, share", send(True)),
+                ft.OutlinedButton("No, thanks", height=48, on_click=send(False)),
+            )]
+        state = sharing_state(person)
+        return [card(SwitchRow(
+            "Share jobs with each other", person["i_share"], f"{state[0].upper()}{state[1:]}",
+            send(not person["i_share"])), note(SHARING))]
 
     def _person_heading(self, person: dict, state: str) -> list[ft.Control]:
         return [
@@ -949,6 +1021,9 @@ class DirectoryScreens:
         related = text_field("How are they related?", person.get("relationship_name"),
                              hint_text="Such as grandmother or uncle", max_length=40)
         adults_only = note("For adults only. Someone under 18 is added by their own parent.")
+        share_note = note(
+            "If they have their own app login, they are asked whether to share jobs. If they say "
+            "yes, you see each other’s jobs in Family rota.")
         account = ft.Dropdown(
             label="App login",
             value=NO_LOGIN,
@@ -1005,6 +1080,8 @@ class DirectoryScreens:
             linked = account.value != NO_LOGIN
             under_18.visible = is_child()
             adults_only.visible = new and kind.value not in HOUSEHOLD
+            share_note.visible = own and new and not is_young() and (
+                kind.value not in ("husband", "wife"))
             related.visible = new and kind.value == "other"
             name_row.visible = agreement.visible = not linked
             details_box.visible = not linked and not is_young()
@@ -1086,7 +1163,8 @@ class DirectoryScreens:
         ]
         if new:
             controls += [heading("How are they related to you?" if own else "Relationship"), kind,
-                         related, adults_only, *([] if own else [ft.Row([account])])]
+                         related, adults_only, share_note,
+                         *([] if own else [ft.Row([account])])]
         controls += [
             login_note, name_row, under_18, details_box, no_contact, agreement,
             primary_button("Send for approval" if own else "Save family member", self.in_background(save)),

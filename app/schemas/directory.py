@@ -94,6 +94,12 @@ class LinkedFamilyMember(BaseModel):
     is_under_18: bool = Field(False, description="Only for a child")
 
 
+class SharingChoice(BaseModel):
+    """Whether a member agrees that a relative and they see each other's jobs."""
+
+    is_sharing: bool
+
+
 class Approval(BaseModel):
     """An admin's yes to someone added by a member."""
 
