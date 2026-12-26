@@ -54,20 +54,6 @@ def check_dates(check: dict) -> str:
     return f"Issued {short_date(check['issued'])}" if check["issued"] else "Not issued yet"
 
 
-def serving_summary(count: int) -> str:
-    if not count:
-        return "Record who serves as what"
-    return f"{count} {'person' if count == 1 else 'people'} serving"
-
-
-def checks_summary(statuses: list[str]) -> str:
-    """Such as "1 expired, 1 pending". The most serious comes first."""
-    if not statuses:
-        return "Nothing needs action"
-    names = sorted(set(statuses), key=lambda s: (s != "Expired", s))
-    return ", ".join(f"{statuses.count(name)} {name.lower()}" for name in names)
-
-
 def date_field(label: str, value: str | None, **options) -> ft.TextField:
     return text_field(label, show_date(value) if value else "", hint_text="DD/MM/YYYY",
                       keyboard_type=ft.KeyboardType.DATETIME, expand=True, **options)

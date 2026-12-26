@@ -14,12 +14,12 @@ from calendar_view import CalendarView, shown_dates
 from directory_screens import note
 from member_screens import AMBER, BLUE, INK, LINE, MUTED, NAVY
 from service_parts import (
-    DARK_BLUE, GREEN, PALE_BLUE, PALE_GREEN, NoteForm, buttons, date_tile, line_button, long_date,
-    main_button, message, panel, title, warning, words,
+    DARK_BLUE, GREEN, PAGE_PADDING, PALE_BLUE, PALE_GREEN, NoteForm, buttons, date_tile, line_button, long_date,
+    main_button, message, panel, room, title, warning, words,
 )
 
-# From this width on, the details are beside the calendar instead of under it.
-BESIDE = 1100
+# From this width beside the menu on, the details are beside the calendar, not under it.
+BESIDE = 1080
 GREY, PALE_GREY = "#6B7488", "#ECEAE4"
 ORANGE, PALE_ORANGE = "#D98200", "#FCEFD6"
 # For each state of a job: its words, and the background, text and edge of its block.
@@ -71,6 +71,43 @@ def mark(state: str) -> ft.Control:
     return ft.Container(width=9, height=9, border_radius=5, bgcolor=color)
 
 
+def next_job(turn: dict, *controls: ft.Control) -> ft.Control:
+    """The next job, in the dark blue box at the top of the home screen and of My rota."""
+    def line(value: str, size: int = 14, **options) -> ft.Text:
+        return ft.Text(value, size=size, color=ft.Colors.WHITE, **options)
+
+    return ft.Container(
+        ft.Column(
+            [
+                ft.Row(
+                    [
+                        ft.Column(
+                            [
+                                line("Your next job", 13),
+                                line(name_of(turn), 20, weight=ft.FontWeight.W_600),
+                                line(f"{turn['service']}, {long_date(turn['date'])[:-5]}, "
+                                     f"{turn['start']}"),
+                            ],
+                            spacing=3, expand=True,
+                        ),
+                        ft.Container(
+                            ft.Text(days_until(turn["date"], date.today()), size=14,
+                                    color=DARK_BLUE, weight=ft.FontWeight.W_600),
+                            bgcolor=ft.Colors.WHITE, border_radius=16,
+                            padding=ft.Padding.symmetric(horizontal=12, vertical=6),
+                        ),
+                    ],
+                    spacing=12,
+                ),
+                *controls,
+            ],
+            spacing=10, tight=True,
+        ),
+        padding=ft.Padding.symmetric(horizontal=18, vertical=16), bgcolor=NAVY,
+        border_radius=12,
+    )
+
+
 class MyRota(CalendarView):
     def __init__(self, page: ft.Page, call_api, in_background, show_services):
         self.call_api, self.show_services = call_api, show_services
@@ -96,7 +133,7 @@ class MyRota(CalendarView):
 
     @property
     def is_beside(self) -> bool:
-        return (self.page.width or 0) >= BESIDE
+        return room(self.page) >= BESIDE
 
     def resized(self):
         if self.view.visible and self.layout != (self.is_wide, self.is_beside):
@@ -219,7 +256,7 @@ class MyRota(CalendarView):
             below = side if self.is_wide else [*done, self._list(), more]
             controls = [*top, *([] if self.is_wide else self._answer_bar(waiting)),
                         self.control, *below]
-        self.view.padding = 28 if self.is_wide else 16
+        self.view.padding = PAGE_PADDING if self.is_wide else 16
         self.view.controls = controls
 
     def _state(self, turn: dict) -> str:
@@ -232,34 +269,7 @@ class MyRota(CalendarView):
         if turn is None:
             return panel(words("You have no job coming up."),
                          note("When you are on a rota, your next job is shown here."))
-
-        def line(value: str, size: int = 14, **options) -> ft.Text:
-            return ft.Text(value, size=size, color=ft.Colors.WHITE, **options)
-
-        return ft.Container(
-            ft.Row(
-                [
-                    ft.Column(
-                        [
-                            line("Your next job", 13),
-                            line(name_of(turn), 20, weight=ft.FontWeight.W_600),
-                            line(f"{turn['service']}, {long_date(turn['date'])[:-5]}, "
-                                 f"{turn['start']}"),
-                        ],
-                        spacing=3, expand=True,
-                    ),
-                    ft.Container(
-                        ft.Text(days_until(turn["date"], date.today()), size=14, color=DARK_BLUE,
-                                weight=ft.FontWeight.W_600),
-                        bgcolor=ft.Colors.WHITE, border_radius=16,
-                        padding=ft.Padding.symmetric(horizontal=12, vertical=6),
-                    ),
-                ],
-                spacing=12,
-            ),
-            padding=ft.Padding.symmetric(horizontal=18, vertical=16), bgcolor=NAVY,
-            border_radius=12,
-        )
+        return next_job(turn)
 
     def _answer_bar(self, waiting: list[dict]) -> list[ft.Control]:
         """On a phone, a button that opens the first job that needs an answer."""

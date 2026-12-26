@@ -10,8 +10,13 @@ from member_screens import AMBER, BLUE, INK, LINE, MUTED
 PALE_BLUE = "#DCE8F8"
 DARK_BLUE = "#0B4A9C"
 GROUND = "#F5F4F0"
-# From this width on, the page has seven days side by side and two columns.
+# From this width on, the menu is at the left, and forms are not as wide as the page.
 WIDE = 900
+SIDE_MENU = 248
+# From this width beside the menu on, a page has seven days side by side and two columns.
+ROOMY = 820
+# Of a page with that much room, under its heading.
+PAGE_PADDING = ft.Padding.only(left=28, right=28, top=8, bottom=28)
 GREEN, PALE_GREEN = "#1B5A3C", "#E0F1E8"
 # The background and text of a service in the week.
 COLORS = {
@@ -20,6 +25,17 @@ COLORS = {
     "Youth Service": ("#E0F1E8", "#1B5A3C"),
 }
 OTHER_COLORS = ("#E6EDF8", "#1F3B73")
+
+
+def room(page: ft.Page) -> float:
+    """The width of a screen, without the menu."""
+    width = page.width or 0
+    return width - SIDE_MENU if width >= WIDE else width
+
+
+def is_roomy(page: ft.Page) -> bool:
+    """A window without room for the menu is a phone or a small tablet."""
+    return (page.width or 0) >= WIDE and room(page) >= ROOMY
 
 
 def date_tile(value: str, special: bool = False, month: bool = False) -> ft.Control:

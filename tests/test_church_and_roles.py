@@ -148,7 +148,8 @@ def test_the_status_of_a_check_follows_its_dates(admin, db):  # noqa: F811
     db.execute(text("UPDATE individual_compliance SET statusid = 1"))
     db.commit()
     assert admin("GET", "/admin/checks")[0]["status"] == "Expired"
-    assert admin("GET", "/admin/home")["checks"] == ["Expired"]
+    todo, = admin("GET", "/admin/home")["checks"]
+    assert todo["status"] == "Expired" and set(todo) == {"id", "name", "type", "status"}
     db.execute(text("UPDATE individual_compliance SET statusid = 4, expirydate = NULL"))
     db.commit()
     assert admin("GET", "/admin/checks")[0]["status"] == "Suspended"
@@ -182,8 +183,6 @@ def test_roles_and_checks_belong_to_one_church(admin, other):
     other("DELETE", f"/admin/checks/{check}", expect=404)
 
 
-def test_home_summary(admin):
-    give(admin, "Joseph Fernandes")
-    give(admin, "Joseph Fernandes", role_id=10)
-    give(admin, "Grace Okafor")
-    assert admin("GET", "/admin/home") == {"coming": [], "serving": 2, "checks": [], "duplicates": 0, "answers": []}
+def test_nothing_waits_in_a_new_church(admin):
+    assert admin("GET", "/admin/home") == {
+        "answers": [], "to_fill": [], "requests": [], "checks": [], "duplicates": 0}

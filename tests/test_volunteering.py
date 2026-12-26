@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import text
 
 from tests.test_auth_security import add_second_church
-from tests.test_directory import Person, church, db  # noqa: F401
+from tests.test_directory import MARIA, Person, church, db  # noqa: F401
 from tests.test_rota import (  # noqa: F401
     SOON, TODAY, WEEK, had_a_rota_last_week, maria, rota, special,
 )
@@ -284,3 +284,32 @@ def test_an_offer_moves_when_two_records_are_merged(rota, church, team, db):  # 
     _move_rota(db, joseph, grace, church.admin.id)
     db.commit()
     assert [a[1] for a in team.answers()] == ["Joseph Fernandes"]
+
+
+def test_the_home_screen_of_an_admin(rota, church, team, db):  # noqa: F811
+    home = lambda: rota.admin("GET", "/admin/home")  # noqa: E731
+    sound = rota.job(16)
+    empty = home()["to_fill"]
+    # Joseph is on the Welcome Team this week. Nobody can offer to do the sound.
+    assert [(j["job"], j["date"], j["open_to_volunteers"]) for j in empty[:3]] == [
+        ("Sound Desk Operator", str(SOON), False), ("Welcome Team", str(SOON + WEEK), True),
+        ("Sound Desk Operator", str(SOON + WEEK), False)]
+    assert "Sound Desk Operator" not in [
+        j["job"] for j in church.grace("GET", "/services/open-jobs")]
+    rota.put("Grace Okafor", sound)
+    team.decline()
+    assert [j["job"] for j in home()["to_fill"] if j["date"] == str(SOON)] == ["Welcome Team"]
+
+    church.ask(church.joseph, {**MARIA, "first_name": "Rose"})
+    request, = home()["requests"]
+    assert (request["kind"], request["name"], request["family_of"]) == (
+        "add", "Rose Fernandes", "Joseph Fernandes")
+    assert set(request) == {"party_id", "kind", "name", "relationship", "family_of"}
+
+    church.grace("GET", "/admin/home", expect=403)
+    add_second_church(db)
+    other = Person.__new__(Person)
+    other.client = church.joseph.client
+    other.sign_in("admin2@x.org")
+    assert other("GET", "/admin/home") == {
+        "answers": [], "to_fill": [], "requests": [], "checks": [], "duplicates": 0}
