@@ -157,6 +157,10 @@ class MemberRota:
             controls.append(words("You are serving", DARK_BLUE))
         if job["people"]:
             controls.append(words(", ".join(job["people"])))
+        for guest in job["guests"]:
+            controls.append(words(f"{guest['name']} (guest)"))
+            if guest["comes_from"]:
+                controls.append(note(guest["comes_from"]))
         if job["me"] == "serving" and found["can_decline"]:
             controls.append(buttons(line_button(
                 "I can’t do this", self.in_background(lambda _e: self._decline(when, back)), about)))
@@ -164,7 +168,7 @@ class MemberRota:
             controls += self._declined(when, job["note"], back)
         elif job["me"] in ("waiting", "refused"):
             controls += self._offered(when, job["me"], job["note"], back)
-        elif not job["people"] and job["me"] is None:
+        elif not (job["people"] or job["guests"]) and job["me"] is None:
             if job["can_offer"]:
                 controls += [
                     words("Needs someone", AMBER),

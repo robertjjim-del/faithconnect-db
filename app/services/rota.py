@@ -12,6 +12,9 @@ decline. For an adult without a login, a member who has them in their family can
 declined job is not filled. An admin then chooses someone else, or takes the person
 off, which ends it. Members' offers to help are in `volunteering.py`.
 
+A guest from outside the church has no record in `party`. Their dates are in
+`activityassignment_guest`, and the guests themselves in `guests.py`.
+
 A service whose end is earlier than its start ends the next day.
 Stopping a service or a job keeps the rotas from before that date.
 
@@ -27,9 +30,11 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.schemas.guests import RotaGuest
 from app.schemas.rota import Answer, JobChange, NewService, RotaPerson, ServiceChange, ServiceTime
 from app.services.directory import _adults_in_family, _own_young_children, _party_of_user
 from app.services.errors import NotFoundError, RefusedError
+from app.services.guests import chosen_guest, guests_on_rota
 from app.services.people import chosen_person, church_party_for_change
 
 WEEK = timedelta(days=7)
@@ -244,6 +249,10 @@ def stop_service(db: Session, tenant_id: str, by: str, service_id: int) -> dict[
 # The rota of one date
 # ==============================================================================
 def rota(db: Session, tenant_id: str, service_id: int, day: date) -> dict[str, Any]:
+    """The jobs of a service on one date, with who does them, for admins.
+
+    Guests come last. They have a `guest_id` instead of a `party_id`.
+    """
     service = _service(db, tenant_id, service_id)
     if not _takes_place(service, day):
         raise NotFoundError("This service does not take place on that date")
@@ -271,25 +280,35 @@ def rota(db: Session, tenant_id: str, service_id: int, day: date) -> dict[str, A
     for person in (p for some in people.values() for p in some):
         # Without this nobody can answer in the app, so the admin has to ask.
         person["parent_has_login"] = person["party_id"] in with_parent
+    for guest in guests_on_rota(db, [service_id], day, day):
+        people[guest["job_id"]].append({
+            **{key: guest[key] for key in ("guest_id", "name", "comes_from", "phone")},
+            "party_id": None, "is_under_18": False, "answer": None, "note": None,
+            "parent_has_login": False,
+        })
     jobs = [
-        {**{key: j[key] for key in ("id", "name", "open_to_under_18s", "open_to_volunteers")},
+        {**{key: j[key] for key in ("id", "name", "open_to_under_18s", "open_to_volunteers",
+                                    "allows_guests")},
          "people": people[j["id"]]}
         for j in _jobs(db, [service_id])[service_id]
         # A job nobody did on a past date may not have existed then.
         if people[j["id"]] or (_is_needed(j, day) and not is_past)
     ]
-    earlier: dict[int, list[str]] = defaultdict(list)
+    earlier: dict[tuple, list[str]] = defaultdict(list)
     for job in jobs:
         for person in job["people"]:
+            who = (person["party_id"], person.get("guest_id"))
             # The jobs above this one that the same person does, for a warning.
-            person["also"] = list(earlier[person["party_id"]])
+            person["also"] = list(earlier[who])
             if person["answer"] != "declined":
-                earlier[person["party_id"]].append(job["name"])
+                earlier[who].append(job["name"])
     serving = [p for job in jobs for p in job["people"] if p["answer"] != "declined"]
     return {
         **{key: service[key] for key in ("id", "name", "start", "end", "special")},
         "date": day, "is_past": is_past, "jobs": jobs,
-        "needs_adult": bool(serving) and all(p["is_under_18"] for p in serving),
+        # A guest has no safeguarding checks here, so they are not the adult that children need.
+        "needs_adult": any(p["is_under_18"] for p in serving)
+        and all(p["is_under_18"] or p["party_id"] is None for p in serving),
         "previous": day - WEEK if _takes_place(service, day - WEEK) else None,
         "next": day + WEEK if _takes_place(service, day + WEEK) else None,
     }
@@ -387,16 +406,47 @@ def add_person(
     """Put someone on the rota, in place of the person who declined if one is given."""
     job = needed_job(db, tenant_id, job_id, choice.date)
     party_id = chosen_person(db, tenant_id, choice, by, under_18s=job["open_to_under_18s"])
-    if choice.instead_of is not None:
-        db.execute(
-            text(
-                "DELETE FROM public.activityassignment_individual "
-                "WHERE activitiesassignmentid = :job_id AND partyid = :party_id "
-                "AND assignmentdate = :day AND isaccepted IS FALSE"
-            ),
-            {"job_id": job_id, "party_id": choice.instead_of, "day": choice.date},
-        )
+    _take_off_declined(db, job_id, choice.instead_of, choice.date)
     put_on_rota(db, job_id, party_id, choice.date, by)
+    db.commit()
+    return {"message": "Saved"}
+
+
+def add_guest(
+    db: Session, tenant_id: str, by: str, job_id: int, choice: RotaGuest
+) -> dict[str, str]:
+    """Like `add_person`, for a guest. A new guest is saved for the next time."""
+    job = needed_job(db, tenant_id, job_id, choice.date)
+    if not job["allows_guests"]:
+        raise RefusedError("Guests can't do this job, because it needs safeguarding checks.")
+    guest_id = chosen_guest(db, tenant_id, choice, by)
+    _take_off_declined(db, job_id, choice.instead_of, choice.date)
+    db.execute(
+        text(
+            "INSERT INTO public.activityassignment_guest "
+            "(activitiesassignmentid, guestid, assignmentdate, createdby) "
+            "VALUES (:job_id, :guest_id, :day, CAST(:by AS uuid)) ON CONFLICT DO NOTHING"
+        ),
+        {"job_id": job_id, "guest_id": guest_id, "day": choice.date, "by": by},
+    )
+    db.commit()
+    return {"message": "Saved"}
+
+
+def remove_guest(
+    db: Session, tenant_id: str, job_id: int, guest_id: int, day: date
+) -> dict[str, str]:
+    """Take a guest off a job. They stay in the list of guests."""
+    _job(db, tenant_id, job_id)
+    if day < date.today():
+        raise RefusedError("A rota from the past can't be changed.")
+    db.execute(
+        text(
+            "DELETE FROM public.activityassignment_guest WHERE activitiesassignmentid = :job_id "
+            "AND guestid = :guest_id AND assignmentdate = :day"
+        ),
+        {"job_id": job_id, "guest_id": guest_id, "day": day},
+    )
     db.commit()
     return {"message": "Saved"}
 
@@ -508,6 +558,13 @@ def my_rota(
                 turn["offer"] = "approved"
         elif row.isaccepted is not False:
             turn["with"].append(shown_name(row.name, row.isunder18))
+    if turns:
+        last = max(day for _, day, _ in turns)
+        services_of = list({t["service_id"] for t in turns.values()})
+        for guest in guests_on_rota(db, services_of, since, last):
+            for (job_id, day, _), turn in turns.items():
+                if (job_id, day) == (guest["job_id"], guest["day"]):
+                    turn["with"].append(f"{guest['name']} (guest)")
     for (job_id, day), offer in offers.items():
         # An approved offer is on the rota above, unless an admin took the member off since.
         if (job_id, day, me) not in turns and not offer.isapproved:
@@ -577,6 +634,18 @@ def needed_job(db: Session, tenant_id: str, job_id: int, day: date) -> dict[str,
     if not (_takes_place(service, day) and _is_needed(job, day)):
         raise RefusedError("This job is not needed on that date.")
     return job
+
+
+def _take_off_declined(db: Session, job_id: int, party_id: int | None, day: date) -> None:
+    """Take off the person who declined, now that someone else does the job."""
+    db.execute(
+        text(
+            "DELETE FROM public.activityassignment_individual "
+            "WHERE activitiesassignmentid = :job_id AND partyid = :party_id "
+            "AND assignmentdate = :day AND isaccepted IS FALSE"
+        ),
+        {"job_id": job_id, "party_id": party_id, "day": day},
+    )
 
 
 def put_on_rota(db: Session, job_id: int, party_id: int, day: date, by: str) -> None:
@@ -684,7 +753,8 @@ def _jobs(db: Session, service_ids: list[int]) -> dict[int, list[dict[str, Any]]
         text(
             "SELECT a.activitiesassignmentid AS id, a.servicescheduleid AS service_id, "
             "a.enddate AS last_date, a.openunder18 AS open_to_under_18s, "
-            "a.opentovolunteers AS open_to_volunteers, t.activitytype_name AS name "
+            "a.opentovolunteers AS open_to_volunteers, t.allowsguests AS allows_guests, "
+            "t.activitytype_name AS name "
             "FROM public.activitiesassignment a "
             "JOIN public.ref_activitytype t ON t.activitytypeid = a.activitytypeid "
             "WHERE a.servicescheduleid = ANY(:ids) ORDER BY a.activitiesassignmentid"
@@ -701,8 +771,9 @@ def _job(db: Session, tenant_id: str, job_id: int) -> dict[str, Any]:
         text(
             "SELECT a.activitiesassignmentid AS id, a.servicescheduleid AS service_id, "
             "a.enddate AS last_date, a.openunder18 AS open_to_under_18s, "
-            "a.opentovolunteers AS open_to_volunteers "
+            "a.opentovolunteers AS open_to_volunteers, t.allowsguests AS allows_guests "
             "FROM public.activitiesassignment a "
+            "JOIN public.ref_activitytype t ON t.activitytypeid = a.activitytypeid "
             "JOIN public.party p ON p.partyid = a.partyid "
             "WHERE a.activitiesassignmentid = :id AND p.tenantid = CAST(:tenant_id AS uuid) "
             "FOR UPDATE OF a"
@@ -719,7 +790,7 @@ def _is_needed(job: dict[str, Any], day: date) -> bool:
 
 
 def _filled(db: Session, service_ids: list[int], first: date, last: date) -> set[tuple[int, date]]:
-    """The jobs and dates that have at least one person who has not declined."""
+    """The jobs and dates that have a guest, or at least one person who has not declined."""
     rows = db.execute(
         text(
             "SELECT DISTINCT i.activitiesassignmentid, i.assignmentdate "
@@ -730,13 +801,15 @@ def _filled(db: Session, service_ids: list[int], first: date, last: date) -> set
         ),
         {"ids": service_ids, "first": first, "last": last},
     )
-    return {tuple(row) for row in rows}
+    guests = guests_on_rota(db, service_ids, first, last)
+    return {tuple(row) for row in rows} | {(g["job_id"], g["day"]) for g in guests}
 
 
 def _end_job(db: Session, job_id: int, from_date: date, by: str) -> bool:
     """End a job before this date. Returns False if it had no rota left and was deleted."""
     params = {"id": job_id, "from_date": from_date}
-    for table in ("activityassignment_individual", "activityassignment_offer"):
+    for table in ("activityassignment_individual", "activityassignment_offer",
+                  "activityassignment_guest"):
         db.execute(
             text(
                 f"DELETE FROM public.{table} "
@@ -749,7 +822,9 @@ def _end_job(db: Session, job_id: int, from_date: date, by: str) -> bool:
         text(
             "DELETE FROM public.activitiesassignment a WHERE a.activitiesassignmentid = :id "
             "AND NOT EXISTS (SELECT 1 FROM public.activityassignment_individual i "
-            "WHERE i.activitiesassignmentid = a.activitiesassignmentid)"
+            "WHERE i.activitiesassignmentid = a.activitiesassignmentid) "
+            "AND NOT EXISTS (SELECT 1 FROM public.activityassignment_guest g "
+            "WHERE g.activitiesassignmentid = a.activitiesassignmentid)"
         ),
         params,
     ).rowcount

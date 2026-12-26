@@ -4,11 +4,11 @@ PostgreSQL database schema, lookup entities, and table documentation for **Faith
 
 ## Schema Overview
 
-The `public` schema contains **38 tables** grouped into five functional domains:
+The `public` schema contains **41 tables** grouped into five functional domains:
 
 - **Tenant & Access Control (`tenant`, `user_tenants`, `userapp`, `userapp_request`, `password_reset_tokens`, `userpartymapping`)** — Multi-tenant isolation, system accounts, and role-based access mappings.
 - **Party, Relationships & Faith Profiles (`party`, `partyrelationship`, `party_religiousprofile`, `partyroleassignment`, `partymode_of_contact`, `party_directorychoice`, `party_changerequest`, `party_notduplicate`, `party_merge`, `ref_partytype`, `ref_relationshiptype`, `ref_role`, `ref_religion`, `religious_denomination`, `partycontacttype`, `ref_status`)** — Organizations, faith bodies, trusts, charities, individuals, hierarchies, roles, contact endpoints, and lifecycle statuses.
-- **Services, Schedules & Rota Assignments (`partyservice`, `partyserviceschedule`, `activitiesassignment`, `activityassignment_individual`, `ref_servicetype`, `ref_dayofweek`, `ref_timeslot`, `ref_activitytype`)** — Recurring services, weekly schedules, time slots, activity slots, and individual rota/volunteer assignments.
+- **Services, Schedules & Rota Assignments (`partyservice`, `partyserviceschedule`, `activitiesassignment`, `activityassignment_individual`, `activityassignment_offer`, `guest`, `activityassignment_guest`, `ref_servicetype`, `ref_dayofweek`, `ref_timeslot`, `ref_activitytype`)** — Recurring services, weekly schedules, time slots, activity slots, and individual rota/volunteer assignments.
 - **Compliance & Vetting (`individual_compliance`, `ref_compliancechecktype`, `ref_individual_compliancecheck`)** — Vetting checks (DBS, safeguarding, right to work) and check levels tied to role assignments.
 - **Locations & Addresses (`address`, `pincode_lookup`, `city_lookup`, `state_lookup`, `country_lookup`)** — Country, state/region, city, postcode/pincode lookups, and physical addresses.
 
@@ -103,6 +103,9 @@ erDiagram
     REF_ACTIVITYTYPE ||--o{ ACTIVITIESASSIGNMENT : defines_activity
     ACTIVITIESASSIGNMENT ||--o{ ACTIVITYASSIGNMENT_INDIVIDUAL : staffs
     PARTY ||--o{ ACTIVITYASSIGNMENT_INDIVIDUAL : individual_assigned
+    TENANT ||--o{ GUEST : has_guests
+    GUEST ||--o{ ACTIVITYASSIGNMENT_GUEST : guest_assigned
+    ACTIVITIESASSIGNMENT ||--o{ ACTIVITYASSIGNMENT_GUEST : staffs
 ```
 ### 4. Compliance & Vetting
 ```mermaid
@@ -123,7 +126,7 @@ erDiagram
     PARTY ||--o{ ADDRESS : has_address
 ```
 
-## Complete Table Reference (38 Tables)
+## Complete Table Reference (41 Tables)
 
 | Domain | Table | Purpose |
 | :--- | :--- | :--- |
@@ -154,6 +157,8 @@ erDiagram
 | Services & Rota | `activitiesassignment` | Planned activity slots tied to a party, service, and service schedule, with an optional last date. |
 | Services & Rota | `activityassignment_individual` | Individual assignments to an activity slot on a specific `assignmentdate`. |
 | Services & Rota | `activityassignment_offer` | Offers by members to do an activity slot on a specific `assignmentdate`, and the answer of an admin. |
+| Services & Rota | `guest` | People from outside the church who can be put on its rota, with where they come from and a phone number only admins see. They have no login and no `party` record. |
+| Services & Rota | `activityassignment_guest` | Guests who do an activity slot on a specific `assignmentdate`. |
 | Services & Rota | `ref_servicetype` | Lookup of service types (Sunday Worship, Daily Prayer, Youth Service, Bible Study, Festival Service). |
 | Services & Rota | `ref_dayofweek` | Lookup of days of the week (Monday through Sunday). |
 | Services & Rota | `ref_timeslot` | Lookup of recurring time slots (`starttime`, `endtime`, `timeslotlabel`). |
@@ -252,7 +257,9 @@ Admins open **Services and rota** to add services, the jobs each one needs, and 
 - Two adults who each have a login see each other's jobs in **Family rota** only when both agreed, whichever of them added the other. The answers are in `isparentsharing` and `ischildsharing` in `partyrelationship`. A member who adds someone agrees by doing so. The other is asked on the home screen and in **My family**, where either can stop it. If an admin links them, both are asked. A husband and wife are not asked and always see each other's jobs.
 - Members can offer to do a job that nobody does, if an admin opened it with **Volunteers** in **Edit jobs** (`opentovolunteers` in `activitiesassignment`). A new job is closed. An offer is a row in `activityassignment_offer`, and the member is on the rota only once an admin approves it. Someone under 18 can't offer.
 - Members see the full names of adults who serve, and only the first name of someone under 18. Apart from the family in **Family rota**, only admins see who declined. Only admins see offers and the messages.
-- The rota warns when only under 18s are serving at a service. Someone whose age was never recorded counts as an adult.
+- A visiting speaker, or anyone else from outside the church, is a guest: **Choose person**, **Add a guest**. They never register, and are not in the directory, in **People with logins** or among the people who can have a role. Members see the name and where they come from, such as "John Mathew (guest)", and only admins see the phone number. The church keeps its guests, so next time the admin taps the name. The pencil beside it changes or removes a guest. Removing one deletes the phone number, and rotas from the past keep the name. The routes are in `app/api/guests.py` and the rules in `app/services/guests.py`.
+- Guests can't do the jobs that need safeguarding checks (`allowsguests` false in `ref_activitytype`): the children's groups and Safeguarding Officer.
+- The rota warns when only under 18s, or only under 18s and guests, are serving at a service. Someone whose age was never recorded counts as an adult.
 - Members see the names of people doing the same job on the same date, including people who are not in the directory, but no contact details.
 
 ## Church Details, Roles and Safeguarding Checks
