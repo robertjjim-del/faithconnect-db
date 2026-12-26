@@ -13,6 +13,7 @@ from datetime import date, datetime
 import flet as ft
 
 from member_screens import AMBER, BLUE, INK, LINE, MUTED, avatar
+from place_fields import CountryField
 
 BORDER = "#B9C5D8"
 RELATIONSHIPS = {
@@ -89,8 +90,7 @@ def contact_rows(person: dict) -> list[tuple[str, str | None, bool]]:
             ("Mobile", person["mobile"], "show_mobile"),
             ("Email", person["email"], "show_email"),
             ("Home address",
-             address and f"{address['line']}, {address['city_name']} {address['postcode']}",
-             "show_address"),
+             address and address["text"], "show_address"),
         )
     ]
 
@@ -271,35 +271,38 @@ class RelationshipPicker(ft.Column):
 class DetailFields:
     """The mobile, email and address fields, shared by both forms."""
 
-    def __init__(self, details: dict, cities: list[dict]):
+    def __init__(self, page: ft.Page, details: dict, places: dict):
+        """`places` has the `countries` to choose from and the `home_country`."""
         address = details.get("address") or {}
         self.mobile = text_field("Mobile", details.get("mobile"), keyboard_type=ft.KeyboardType.PHONE)
         self.email = text_field("Email", details.get("email"), keyboard_type=ft.KeyboardType.EMAIL)
         self.line = text_field("Home address", address.get("line"), hint_text="House number and street")
-        self.city = ft.Dropdown(
-            label="Town or city",
-            value=address.get("city"),
-            options=[ft.DropdownOption(key=c["key"], text=c["name"]) for c in cities],
-            border_color="#8D9BB3",
-            border_radius=8,
-            menu_height=320,
-            expand=3,
-        )
         self.postcode = text_field(
             "Postcode", address.get("postcode"), expand=2,
             capitalization=ft.TextCapitalization.CHARACTERS,
         )
+        self.town = text_field("Town or city", address.get("town"), expand=3, max_length=80,
+                               counter="", capitalization=ft.TextCapitalization.WORDS)
+        self.country = CountryField(
+            page, places["countries"], address.get("country") or places["home_country"],
+            on_change=self._mark_postcode)
+        self._mark_postcode()
         self.controls = [
-            self.mobile, self.email, self.line, ft.Row([self.city, self.postcode], spacing=10)
+            self.mobile, self.email, self.country, self.line,
+            ft.Row([self.town, self.postcode], spacing=10,
+                   vertical_alignment=ft.CrossAxisAlignment.START),
         ]
+
+    def _mark_postcode(self):
+        self.postcode.helper = None if self.country.has_postcodes else "Not needed here"
 
     def read(self) -> dict | None:
         """The details typed, or None after marking what is wrong."""
-        mobile, email, line, postcode = (
+        mobile, email, line, town, postcode = (
             (field.value or "").strip()
-            for field in (self.mobile, self.email, self.line, self.postcode)
+            for field in (self.mobile, self.email, self.line, self.town, self.postcode)
         )
-        has_address = bool(line or postcode)
+        has_address = bool(line or town or postcode)
         self.mobile.error = (
             "Enter a phone number"
             if mobile and not re.fullmatch(r"\+?[0-9 ()-]{7,20}", mobile) else None
@@ -311,16 +314,22 @@ class DetailFields:
         self.line.error = "Enter the street" if has_address and not line else None
         self.postcode.error = (
             "Enter a postcode"
-            if has_address and not re.fullmatch(r"[A-Za-z0-9 ]{3,10}", postcode) else None
+            if has_address and (postcode or self.country.has_postcodes)
+            and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 -]{2,9}", postcode) else None
         )
-        self.city.error_text = "Choose one" if has_address and not self.city.value else None
+        self.town.error = (
+            "Enter the town"
+            if has_address and (len(town) < 2 or not any(c.isalpha() for c in town)) else None
+        )
         if any((self.mobile.error, self.email.error, self.line.error, self.postcode.error,
-                self.city.error_text)):
+                self.town.error)):
             return None
         return {
             "mobile": mobile or None,
             "email": email or None,
-            "address": {"line": line, "city": self.city.value, "postcode": postcode}
+            "address": {
+                "line": line, "town": town, "country": self.country.code, "postcode": postcode,
+            }
             if has_address else None,
         }
 
@@ -541,7 +550,7 @@ class DirectoryScreens:
             ]
             return
         to_confirm = listing["needs_confirming"]
-        fields = DetailFields(listing, listing["cities"])
+        fields = DetailFields(self.page, listing, listing)
         listed = SwitchRow(
             "List me in the directory", listing["is_listed"],
             "Off hides your name and all your details",
@@ -1038,7 +1047,7 @@ class DirectoryScreens:
         last = text_field("Last name", person.get("last_name"), expand=True)
         under_18 = SwitchRow("Under 18", person.get("is_under_18", True),
                              "Only their first name can be shown")
-        fields = DetailFields(person, family["cities"])
+        fields = DetailFields(self.page, person, family)
         no_contact = SwitchRow(
             "I don’t have their mobile or email", False,
             "Your admin will check if they are in the church already",

@@ -120,7 +120,7 @@ class ChurchScreens:
                              keyboard_type=ft.KeyboardType.NUMBER, expand=2)
         charity = text_field("Charity number", church["charity_number"], expand=3)
         # The same fields as for a person, with the church's phone in place of a mobile.
-        contact = DetailFields({**church, "mobile": church["phone"]}, options["cities"])
+        contact = DetailFields(self.page, {**church, "mobile": church["phone"]}, options)
         contact.mobile.label, contact.line.label = "Phone", "Address"
         website = text_field("Website", bare_website(church["website"] or ""),
                              keyboard_type=ft.KeyboardType.URL, hint_text="example.com")

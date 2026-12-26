@@ -44,8 +44,8 @@ def details(admin: Admin, db: Db) -> dict[str, Any]:
 
 
 @router.get("/church/options")
-def options(_admin: Admin, db: Db) -> dict[str, Any]:
-    return church.options(db)
+def options(admin: Admin, db: Db) -> dict[str, Any]:
+    return church.options(db, admin["tenant_id"])
 
 
 @router.put("/church")
