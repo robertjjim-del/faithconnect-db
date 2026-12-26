@@ -10,24 +10,16 @@ nobody does. The backend decides who may do what.
 import flet as ft
 
 from directory_screens import heading, note
-from member_screens import AMBER, INK, LINE, MUTED
+from member_screens import AMBER, LINE, MUTED
 from my_rota import MyRota
 from service_calendar import ServiceCalendar
 from service_parts import (
-    DARK_BLUE, WIDE, NoteForm, buttons, job_row, line_button, long_date, main_button, message,
+    DARK_BLUE, PAGE_PADDING, WIDE, NoteForm, buttons, job_row, line_button, long_date, main_button, message,
     panel, title, words,
 )
 
 # How many open jobs the page suggests.
 SUGGESTED = 5
-
-
-def answers_summary(turns: list[dict]) -> str:
-    """How many jobs of their children a parent has not answered, for the home screen."""
-    count = sum(1 for t in turns if t["child"] and t["answer"] == "waiting")
-    if not count:
-        return "See when you are serving"
-    return f"{count} {'job' if count == 1 else 'jobs'} to accept for your children"
 
 
 class MemberRota:
@@ -40,7 +32,7 @@ class MemberRota:
         self.calendar = ServiceCalendar(
             page, lambda first, last: call_api(
                 "GET", f"/services/calendar?first={first}&last={last}"),
-            on_open=lambda s: self._open(s["service_id"], s["date"]),
+            on_open=lambda s: self.open(s["service_id"], s["date"]),
             in_background=in_background, to_fill=lambda s: s["to_offer"] and f"{s['to_offer']} needed",
         )
         self.my_rota = MyRota(
@@ -83,7 +75,7 @@ class MemberRota:
         def rows(items: list[dict]) -> ft.Control:
             return ft.Column([
                 job_row(i, i["job"], on_click=self.in_background(
-                    lambda _e, i=i: self._open(i["service_id"], i["date"])))
+                    lambda _e, i=i: self.open(i["service_id"], i["date"])))
                 for i in items
             ], spacing=0)
 
@@ -95,14 +87,7 @@ class MemberRota:
                      rows(open_jobs[:SUGGESTED]))] if open_jobs else []),
         ]
         controls: list[ft.Control] = [
-            ft.Column(
-                [
-                    *([ft.Text("Services", size=28, color=INK, weight=ft.FontWeight.BOLD)]
-                      if is_wide else []),
-                    note("Tap a service to see who is serving, or to volunteer"),
-                ],
-                spacing=2,
-            ),
+            note("Tap a service to see who is serving, or to volunteer"),
             self.calendar.control,
         ]
         if is_wide:
@@ -116,7 +101,7 @@ class MemberRota:
             ))
         else:
             controls += side
-        self.services_view.padding = 28 if is_wide else 16
+        self.services_view.padding = PAGE_PADDING if is_wide else 16
         self.services_view.controls = controls
         self.show_screen(self.services_view, "Services", on_back=self.show_home, scroll=False)
 
@@ -131,7 +116,7 @@ class MemberRota:
     def _load(self, service_id: int, day: str) -> dict | None:
         return self.call_api("GET", f"/services/{service_id}/rota/{day}")
 
-    def _open(self, service_id: int, day: str):
+    def open(self, service_id: int, day: str):
         self.calendar.chosen = (service_id, day)
         if self.calendar.is_wide:
             self.show_services()
@@ -179,7 +164,7 @@ class MemberRota:
                 controls += [
                     words("Needs someone", AMBER),
                     buttons(main_button("Volunteer", self.in_background(
-                        lambda _e: self._volunteer(when, back)), about)),
+                        lambda _e: self.volunteer(when, back)), about)),
                 ]
             else:
                 controls.append(words("Nobody yet", MUTED))
@@ -230,7 +215,7 @@ class MemberRota:
         ), "Your church admin will find someone else. Until then you can still change your mind.",
             back)
 
-    def _volunteer(self, turn: dict, back):
+    def volunteer(self, turn: dict, back):
         def send(text: str | None):
             path = f"/services/jobs/{turn['job_id']}/offers"
             if self.call_api("POST", path, {"date": turn["date"], "note": text}) is not None:

@@ -1,5 +1,6 @@
 import argparse
 import logging
+from datetime import date
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
@@ -7,13 +8,16 @@ import flet as ft
 import httpx
 
 from church_screens import ChurchScreens
-from directory_screens import DirectoryScreens, heading
-from duplicate_screens import DuplicateScreens, duplicates_summary
-from member_rota import MemberRota, answers_summary
-from member_screens import AMBER, BLUE, INK, MUTED, NAVY, MemberScreens, summary
-from rota_screens import PersonPicker, RotaScreens, services_summary
-from services_page import answers_in_words
-from serving_screens import ServingScreens, checks_summary, serving_summary
+from directory_screens import DirectoryScreens
+from duplicate_screens import DuplicateScreens
+from home_screen import HomeScreen
+from member_rota import MemberRota
+from member_screens import BLUE, INK, MUTED, NAVY, MemberScreens
+from menu import BAR, Menu
+from my_rota import state_of
+from rota_screens import PersonPicker, RotaScreens
+from service_parts import WIDE
+from serving_screens import ServingScreens
 
 # On Windows desktop / local preview use http://127.0.0.1:8000
 # On a real phone on the same Wi-Fi, use http://<YOUR-PC-IP>:8000
@@ -46,22 +50,6 @@ def extract_is_admin(data: dict) -> bool:
         return extract_is_admin(user_obj)
 
     return False
-
-
-def home_labels(data: dict, username: str, is_admin: bool) -> dict:
-    """Build the home screen text from the /login response.
-
-    Falls back to general wording when the account has no church, name or role.
-    """
-    user = data.get("user") or {}
-    names = [(user.get(key) or "").strip() for key in ("firstname", "lastname")]
-    full_name = " ".join(name for name in names if name)
-    church = (data.get("tenant_name") or "").strip()
-    role = (data.get("role_name") or "").strip() or ("Admin" if is_admin else "Member")
-    return {
-        "welcome": f"Welcome to {church}" if church else "Welcome to FaithConnect",
-        "person": f"{full_name or username}, {role}",
-    }
 
 
 def error_message(resp: httpx.Response) -> str:
@@ -99,8 +87,9 @@ def main(page: ft.Page):
         "username": None,
         "role": "member",
         "is_admin": False,
-        "labels": {"welcome": "", "person": ""},
     }
+    # The open screen's title, back, action and scroll, to draw it again in another size.
+    shown: dict = {}
 
     def api_client() -> httpx.Client:
         """Return a connection to the backend.
@@ -166,23 +155,6 @@ def main(page: ft.Page):
         can_reveal_password=True,
     )
 
-    # --- Welcome / Home Controls ---
-    welcome_church_text = ft.Text("", size=26, weight=ft.FontWeight.BOLD, color=INK)
-    welcome_user_text = ft.Text("", size=16, color=MUTED)
-    members_summary = ft.Text("", size=14, color=MUTED)
-    requests_summary = ft.Text("", size=14, color=MUTED)
-    rota_summary = ft.Text("", size=14, color=MUTED)
-    my_rota_summary = ft.Text("", size=14, color=MUTED)
-    # How many answers wait for an admin.
-    rota_badge = ft.Container(
-        ft.Text("", size=14, color=ft.Colors.WHITE, weight=ft.FontWeight.BOLD),
-        height=28, padding=ft.Padding.symmetric(horizontal=10), bgcolor=AMBER,
-        border_radius=14, alignment=ft.Alignment.CENTER, visible=False,
-    )
-    roles_summary = ft.Text("", size=14, color=MUTED)
-    copies_summary = ft.Text("", size=14, color=MUTED)
-    safeguarding_summary = ft.Text("", size=14, color=MUTED)
-
     # The family an admin is changing, and the screen they came from.
     managed = {"user_id": None, "on_back": None}
 
@@ -194,36 +166,76 @@ def main(page: ft.Page):
     def show_screen(view, title=None, on_back=None, action=None, scroll=True):
         """Show one screen and hide the others.
 
-        `title` adds the blue bar, `on_back` its back arrow and `action` a
-        floating button. Use `scroll=False` for a screen that scrolls by itself.
+        `title` adds the menu and the heading, `on_back` a back arrow and `action`
+        a floating button. Use `scroll=False` for a screen that scrolls by itself.
         """
-        for screen in (auth_section, reset_view, home_view,
-                       members.list_view, members.details_view, *directory.views,
-                       picker.view, *rota.views, *my_rota.views, *church.views, *serving.views, *duplicates.views):
-            screen.visible = screen is view
+        for screen in content.controls:
+            screen.visible = screen is view or screen is status_box
         app_name.visible = title is None
+        shown.update(title=title, on_back=on_back, action=action, scroll=scroll)
+        dress()
+        set_status("")
+
+    def dress():
+        """Put the menu, the heading and the margins around the open screen."""
+        title, on_back, action = shown["title"], shown["on_back"], shown["action"]
+        is_wide = (page.width or 0) >= WIDE
+        # A screen that goes back to the home screen may be one that the menu opens.
+        item = menu.at_title(title) if title and on_back in (None, show_home) else None
+        if item:
+            menu.at = item
+            on_back = None if is_wide or item in BAR else show_more
+        if title:
+            count_waiting(item)
+            menu.draw()
+        menu.side.visible = bool(title) and is_wide
+        page.navigation_bar = menu.bar if title and not is_wide else None
+
+        back = ft.IconButton(
+            ft.Icons.ARROW_BACK, icon_color=INK if is_wide else ft.Colors.WHITE, tooltip="Back",
+            on_click=in_background(on_back),
+        ) if on_back else None
+        page_heading.visible = bool(title) and is_wide and item != "home"
+        page_heading.content = ft.Row([
+            *([back] if back else []),
+            ft.Text(title or "", size=28, color=INK, weight=ft.FontWeight.BOLD, expand=True),
+        ]) if page_heading.visible else None
         page.appbar = ft.AppBar(
-            title=ft.Text(title, size=20, weight=ft.FontWeight.W_500),
-            leading=ft.IconButton(
-                ft.Icons.ARROW_BACK,
-                icon_color=ft.Colors.WHITE,
-                tooltip="Back",
-                on_click=in_background(on_back),
-            ) if on_back else None,
+            title=ft.Text(menu.church or "FaithConnect" if item == "home" else title,
+                          size=20, weight=ft.FontWeight.W_500),
+            leading=back,
             automatically_imply_leading=False,
             center_title=False,
             bgcolor=NAVY,
             color=ft.Colors.WHITE,
-        ) if title else None
+        ) if title and not is_wide else None
+
         page.floating_action_button = action
-        page.scroll = ft.ScrollMode.AUTO if scroll else None
-        page.padding = ft.Padding.all(24 if scroll else 0)
+        scroll = shown["scroll"]
+        content.scroll = ft.ScrollMode.AUTO if scroll else None
+        # A list of details as wide as a computer screen is hard to read.
+        content.width = 760 if scroll and title and is_wide else None
+        area.padding = ft.Padding.only(left=28, right=28, top=12, bottom=24) if (
+            scroll and title and is_wide) else 24 if scroll else 0
         side = 0 if scroll else 16
         # A message leaves room for the floating button, which would cover it.
         status_box.padding = ft.Padding.only(
             left=side, right=170 if action else side, bottom=16 if action else 0)
-        content.expand = not scroll
-        set_status("")
+
+    def count_waiting(item: str | None):
+        """Bring the number of the open screen in the menu up to date."""
+        today = date.today().isoformat()
+        if item == "home":
+            menu.counts = home.counts()
+        elif item == "rota":
+            menu.counts["rota"] = sum(
+                t["date"] >= today and state_of(t, today) == "ask" for t in my_rota.my_rota.turns)
+        elif item == "requests":
+            menu.counts["requests"] = len(directory.requests)
+        elif item == "checks":
+            menu.counts["checks"] = sum(c["needs_action"] for c in serving.checks)
+        elif item == "services" and session["is_admin"]:
+            menu.counts["services"] = len(rota.services_page.answers)
 
     def show_login(_e=None):
         login_view.visible = True
@@ -241,47 +253,18 @@ def main(page: ft.Page):
         reset_password_new.value = reset_password_confirm.value = ""
         show_screen(reset_view)
 
-    def show_home(_e=None):
-        welcome_church_text.value = session["labels"]["welcome"]
-        welcome_user_text.value = session["labels"]["person"]
-        for item in admin_items:
-            item.visible = session["is_admin"]
-        # Admins have the same calendar in "Services and rota".
-        services_card.visible = not session["is_admin"]
-        rota_badge.visible = False
-        members_summary.value = "See who is registered"
-        requests_summary.value = "Approve changes members ask for"
-        rota_summary.value = "Plan who does what"
-        my_rota_summary.value, my_rota_summary.color = answers_summary([]), MUTED
-        roles_summary.value = "Record who serves as what"
-        safeguarding_summary.value = "Keep DBS and training up to date"
-        copies_summary.value = "Find people entered twice"
-        rota_summary.color = safeguarding_summary.color = copies_summary.color = MUTED
-        show_screen(home_view, "FaithConnect")
-        turns = call_api("GET", "/my-rota")
-        if turns:
-            my_rota_summary.value = answers_summary(turns)
-            if my_rota_summary.value != answers_summary([]):
-                my_rota_summary.color = AMBER
+    def show_home(_e=None, done: str = ""):
+        """`done` says what was just done."""
+        home.draw()
+        show_screen(home.view, "Home", scroll=False)
+        if home.load(done):
+            dress()
             page.update()
-        if session["is_admin"] and members.load():
-            members_summary.value = summary(members.members)
-            if directory.load_requests():
-                requests_summary.value = directory.requests_summary()
-            found = call_api("GET", "/admin/home")
-            if found:
-                answers = found["answers"]
-                rota_summary.value = answers_in_words(answers) or services_summary(found["coming"])
-                rota_summary.color = (
-                    AMBER if answers or any(s["to_fill"] for s in found["coming"]) else MUTED
-                )
-                rota_badge.visible, rota_badge.content.value = bool(answers), str(len(answers))
-                roles_summary.value = serving_summary(found["serving"])
-                safeguarding_summary.value = checks_summary(found["checks"])
-                safeguarding_summary.color = AMBER if found["checks"] else MUTED
-                copies_summary.value = duplicates_summary(found["duplicates"])
-                copies_summary.color = AMBER if found["duplicates"] else MUTED
-            page.update()
+
+    def show_more(_e=None):
+        show_screen(menu.more_view, "More", on_back=show_home)
+        menu.draw_more()
+        page.update()
 
     def show_members(_e=None):
         show_screen(
@@ -305,10 +288,10 @@ def main(page: ft.Page):
     def show_member_details(_e=None):
         show_screen(members.details_view, "Member details", on_back=show_members)
 
-    def show_directory(_e=None):
+    def show_directory(_e=None, name: str = ""):
         directory.is_admin = session["is_admin"]
         show_screen(directory.search_view, "Church directory", on_back=show_home, scroll=False)
-        if directory.load():
+        if directory.load(name):
             page.update()
 
     def show_family():
@@ -341,6 +324,11 @@ def main(page: ft.Page):
         if directory.load_requests():
             show_screen(directory.requests_view, "Family requests", on_back=show_home)
 
+    def show_request(party_id: int):
+        """Open a family request from the home screen."""
+        show_requests()
+        directory.open_request(party_id)
+
     def show_family_form(title: str):
         show_screen(directory.form_view, title, on_back=close_family_form)
 
@@ -357,8 +345,7 @@ def main(page: ft.Page):
             show_screen(directory.listing_view, "Check your details", on_back=show_home)
 
     def show_confirmed():
-        show_home()
-        set_status("Thank you. Your details are saved.", ft.Colors.GREEN_700)
+        show_home(done="Thank you. Your details are saved.")
 
     def show_member_record(_e=None):
         if members.current:
@@ -411,14 +398,33 @@ def main(page: ft.Page):
     serving = ServingScreens(page, call_api, in_background, show_screen, show_home, picker)
     duplicates = DuplicateScreens(page, call_api, in_background, show_screen, show_home)
 
+    def show_services(_e=None):
+        # Admins have the same calendar, with the buttons to plan the rota.
+        (rota if session["is_admin"] else my_rota).show_services()
+
+    menu_screens = {
+        "home": show_home, "services": show_services, "rota": my_rota.show_my_rota,
+        "directory": show_directory, "more": show_more, "members": show_members,
+        "register": lambda _e: duplicates.show_register(on_back=show_home),
+        "requests": show_requests, "checks": serving.show_checks, "roles": serving.show_roles,
+        "duplicates": duplicates.show_list, "church": church.show_details,
+        "family": show_my_family, "listing": show_my_listing,
+        "logout": lambda _e: handle_logout(_e),
+    }
+    open_screen = {key: in_background(show) for key, show in menu_screens.items()}
+    menu = Menu(open_screen)
+    home = HomeScreen(
+        page, call_api, in_background, open_screen, rota, my_rota, on_request=show_request,
+        on_find=lambda name: show_directory(name=name), show_home=show_home,
+    )
+
     def handle_logout(_e):
         session["token"] = None
         session["username"] = None
         session["role"] = "member"
         session["is_admin"] = False
-        session["labels"] = {"welcome": "", "person": ""}
         members.clear()
-        for screens in (directory, picker, rota, my_rota, church, serving, duplicates):
+        for screens in (home, menu, directory, picker, rota, my_rota, church, serving, duplicates):
             screens.clear()
         login_password.value = ""
         show_login()
@@ -449,7 +455,9 @@ def main(page: ft.Page):
         session["username"] = (data.get("user") or {}).get("username") or ""
         session["is_admin"] = is_admin
         session["role"] = "admin" if is_admin else "member"
-        session["labels"] = home_labels(data, session["username"], is_admin)
+        menu.is_admin = home.is_admin = is_admin
+        menu.church = (data.get("tenant_name") or "").strip()
+        home.first_name = ((data.get("user") or {}).get("firstname") or "").strip()
         show_home()
         if token and data.get("tenant_id"):
             show_details_to_confirm()
@@ -632,123 +640,17 @@ def main(page: ft.Page):
         visible=False,
     )
 
-    def home_card(icon, title: str, subtitle: ft.Text, on_click, badge=None) -> ft.Container:
-        return ft.Container(
-            content=ft.Row(
-                [
-                    ft.Icon(icon, size=28, color=BLUE),
-                    ft.Column(
-                        [ft.Text(title, size=17, weight=ft.FontWeight.W_500, color=INK), subtitle],
-                        spacing=2,
-                        expand=True,
-                    ),
-                    *([badge] if badge else []),
-                    ft.Icon(ft.Icons.CHEVRON_RIGHT, size=20, color=MUTED),
-                ],
-                spacing=16,
-            ),
-            padding=ft.Padding.symmetric(horizontal=16, vertical=15),
-            border=ft.Border.all(1, "#B9C5D8"),
-            border_radius=12,
-            ink=True,
-            on_click=on_click,
-        )
-
-    members_card = home_card(
-        ft.Icons.PEOPLE_OUTLINE, "Members", members_summary, in_background(show_members)
-    )
-    requests_card = home_card(
-        ft.Icons.HOW_TO_REG, "Family requests", requests_summary, in_background(show_requests)
-    )
-    duplicates_card = home_card(
-        ft.Icons.MERGE_TYPE, "Possible duplicates", copies_summary,
-        in_background(duplicates.show_list),
-    )
-    admin_register_card = home_card(
-        ft.Icons.PERSON_ADD_ALT,
-        "Register member",
-        ft.Text("Create a sign-in for someone new", size=14, color=MUTED),
-        in_background(lambda _e: duplicates.show_register(on_back=show_home)),
-    )
-    services_card = home_card(
-        ft.Icons.CALENDAR_MONTH, "Services",
-        ft.Text("See who is serving, or volunteer", size=14, color=MUTED),
-        in_background(my_rota.show_services),
-    )
-    # Only admins see these, from the heading down.
-    admin_items = [
-        ft.Container(heading("For admins"), padding=ft.Padding.only(top=8)),
-        members_card,
-        requests_card,
-        duplicates_card,
-        home_card(
-            ft.Icons.CALENDAR_TODAY, "Services and rota", rota_summary,
-            in_background(rota.show_services), badge=rota_badge,
-        ),
-        home_card(
-            ft.Icons.PERSON_OUTLINE, "Roles", roles_summary, in_background(serving.show_roles)
-        ),
-        home_card(
-            ft.Icons.VERIFIED_USER_OUTLINED, "Safeguarding checks", safeguarding_summary,
-            in_background(serving.show_checks),
-        ),
-        home_card(
-            ft.Icons.CHURCH_OUTLINED,
-            "Church details",
-            ft.Text("Contacts, address and beliefs", size=14, color=MUTED),
-            in_background(church.show_details),
-        ),
-        admin_register_card,
-    ]
-
-    home_view = ft.Column(
-        controls=[
-            ft.Row([ft.Icon(ft.Icons.CHURCH, size=52, color=BLUE)]),
-            welcome_church_text,
-            welcome_user_text,
-            ft.Container(height=8),
-            home_card(
-                ft.Icons.IMPORT_CONTACTS,
-                "Church directory",
-                ft.Text("Find a member or family", size=14, color=MUTED),
-                in_background(show_directory),
-            ),
-            home_card(
-                ft.Icons.LOCK_OUTLINE,
-                "My directory listing",
-                ft.Text("Choose what others can see", size=14, color=MUTED),
-                in_background(show_my_listing),
-            ),
-            home_card(
-                ft.Icons.FAMILY_RESTROOM,
-                "My family",
-                ft.Text("Add your husband, wife or children", size=14, color=MUTED),
-                in_background(show_my_family),
-            ),
-            home_card(
-                ft.Icons.CALENDAR_TODAY,
-                "My rota",
-                my_rota_summary,
-                in_background(my_rota.show_my_rota),
-            ),
-            services_card,
-            *admin_items,
-            ft.Container(height=8),
-            ft.OutlinedButton("Log out", icon=ft.Icons.LOGOUT, height=48, on_click=in_background(handle_logout)),
-        ],
-        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-        spacing=12,
-        visible=False,
-    )
-
     app_name = ft.Text("FaithConnect", size=28, weight=ft.FontWeight.BOLD)
     status_box = ft.Container(content=ft.Column([spinner, status_text], tight=True))
+    page_heading = ft.Container(padding=ft.Padding.only(left=28, right=28, top=20, bottom=4))
     content = ft.Column(
+        expand=True,
         controls=[
             app_name,
             auth_section,
             reset_view,
-            home_view,
+            home.view,
+            menu.more_view,
             members.list_view,
             members.details_view,
             *directory.views,
@@ -763,12 +665,24 @@ def main(page: ft.Page):
         spacing=14,
     )
 
+    area = ft.Container(content, expand=True)
+
     def resized(_e=None):
+        dress()
+        page.update()
         rota.resized()
         my_rota.resized()
+        home.resized()
 
     page.on_resize = resized
-    page.add(content)
+    page.padding = 0
+    page.add(ft.Row(
+        [
+            menu.side,
+            ft.Column([page_heading, area], spacing=0, expand=True),
+        ],
+        spacing=0, expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+    ))
     if reset_token_from_route(page.route) is None:
         show_login()
     else:

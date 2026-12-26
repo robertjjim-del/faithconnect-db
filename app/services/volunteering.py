@@ -143,13 +143,9 @@ def who_is_serving(
 
 def open_jobs(db: Session, tenant_id: str, user_id: str) -> list[dict[str, Any]]:
     """The jobs in the next four weeks that nobody does and the member can offer to do."""
-    me, today = _party_of_user(db, tenant_id, user_id), date.today()
+    me = _party_of_user(db, tenant_id, user_id)
     if _is_under_18(db, me):
         return []
-    services = _services(db, tenant_id)
-    ids = [s["id"] for s in services]
-    last = today + COMING
-    jobs, filled = _jobs(db, ids), _filled(db, ids, today, last)
     # Jobs they declined or offered to do already.
     answered = {
         tuple(row) for row in db.execute(
@@ -163,16 +159,30 @@ def open_jobs(db: Session, tenant_id: str, user_id: str) -> list[dict[str, Any]]
             {"me": me},
         )
     }
+    keys = ("date", "job_id", "job", "service_id", "service", "start")
+    return [
+        {key: job[key] for key in keys} for job in empty_jobs(db, tenant_id)
+        if job["open_to_volunteers"] and (job["job_id"], job["date"]) not in answered
+    ]
+
+
+def empty_jobs(db: Session, tenant_id: str) -> list[dict[str, Any]]:
+    """Every job in the next four weeks that nobody does, in order. For admins."""
+    today = date.today()
+    services = _services(db, tenant_id)
+    ids = [s["id"] for s in services]
+    jobs, filled = _jobs(db, ids), _filled(db, ids, today, today + COMING)
     found = []
     for n in range(COMING.days + 1):
         day = today + timedelta(days=n)
         found += [
             {"date": day, "job_id": job["id"], "job": job["name"], "service_id": service["id"],
-             "service": service["name"], "start": service["start"]}
+             "service": service["name"], "start": service["start"],
+             "open_to_under_18s": job["open_to_under_18s"],
+             "open_to_volunteers": job["open_to_volunteers"]}
             for service in services if _takes_place(service, day)
             for job in jobs[service["id"]]
-            if job["open_to_volunteers"] and _is_needed(job, day)
-            and (job["id"], day) not in filled | answered
+            if _is_needed(job, day) and (job["id"], day) not in filled
         ]
     return sorted(found, key=lambda j: (j["date"], j["start"], j["service"]))
 

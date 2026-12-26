@@ -56,11 +56,6 @@ def find_members(members: list[dict], search: str, filter_name: str) -> list[dic
     ]
 
 
-def summary(members: list[dict]) -> str:
-    inactive = sum(not m["is_active"] for m in members)
-    return f"{len(members)} registered" + (f", {inactive} inactive" if inactive else "")
-
-
 def avatar(member: dict, size: int) -> ft.Control:
     return ft.Container(
         content=ft.Text(

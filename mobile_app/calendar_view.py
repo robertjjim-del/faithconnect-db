@@ -10,7 +10,7 @@ from datetime import date, timedelta
 import flet as ft
 
 from member_screens import BLUE, INK, MUTED
-from service_parts import DARK_BLUE, GROUND, WIDE, panel
+from service_parts import DARK_BLUE, GROUND, is_roomy, panel
 
 DAY = timedelta(days=1)
 
@@ -58,7 +58,7 @@ class CalendarView:
 
     @property
     def is_wide(self) -> bool:
-        return (self.page.width or 0) >= WIDE
+        return is_roomy(self.page)
 
     def refresh(self) -> bool:
         """Load the dates again and draw them. False if that failed."""

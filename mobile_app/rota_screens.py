@@ -33,16 +33,6 @@ def answer_status(person: dict) -> tuple[str, bool]:
     return "Under 18. No parent has a login, so please ask them yourself", True
 
 
-def services_summary(coming: list[dict]) -> str:
-    """The first date that still needs someone, for the home screen."""
-    for service in coming:
-        if service["to_fill"]:
-            day = date.fromisoformat(service["date"])
-            count = service["to_fill"]
-            return f"{count} {'job' if count == 1 else 'jobs'} to fill on {day.day} {day:%B}"
-    return "Every job is filled" if any(s["jobs"] for s in coming) else "Plan who does what"
-
-
 def section(title: str) -> ft.Control:
     return ft.Container(
         heading(title), padding=ft.Padding.only(left=16, right=16, top=16, bottom=6)
@@ -432,25 +422,31 @@ class RotaScreens:
         self.show_rota(service["service_id"], service["date"])
 
     # --- What needs an answer ---
-    def answer_offer(self, answer: dict, is_approved: bool):
+    def answer_offer(self, answer: dict, is_approved: bool, back):
         path = f"/admin/jobs/{answer['job_id']}/offers/{answer['party_id']}/{answer['date']}"
         if self.call_api("PUT", path, {"is_approved": is_approved}) is None:
             return
-        self.show_services(done=(
+        back(done=(
             f"{answer['name']} is on the rota for {answer['job']} on {short_date(answer['date'])}."
             if is_approved else f"{answer['name']} will see that they are not needed this time."
         ))
 
-    def choose_instead(self, answer: dict):
+    def choose_instead(self, answer: dict, back):
         self.day = answer["date"]
         job = {"id": answer["job_id"], "name": answer["job"],
                "open_to_under_18s": answer["open_to_under_18s"]}
-        self._choose_person(job, instead_of=answer["party_id"], back=self.show_services)
+        self._choose_person(job, instead_of=answer["party_id"], back=back)
 
-    def take_off(self, answer: dict):
+    def choose_for(self, job: dict, back):
+        """Choose someone for a job that nobody does. `job` is one of `/admin/home`."""
+        self.day = job["date"]
+        self._choose_person({"id": job["job_id"], "name": job["job"],
+                             "open_to_under_18s": job["open_to_under_18s"]}, back=back)
+
+    def take_off(self, answer: dict, back):
         path = f"/admin/jobs/{answer['job_id']}/people/{answer['party_id']}/{answer['date']}"
         if self.call_api("DELETE", path) is not None:
-            self.show_services(
+            back(
                 done=f"{answer['name']} is off the rota for {answer['job']} on "
                      f"{short_date(answer['date'])}.")
 

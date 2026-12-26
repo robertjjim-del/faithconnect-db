@@ -272,6 +272,7 @@ class DirectoryScreens:
         self.admin_user: str | None = None
         self.admin_family: dict = {}
         self.requests: list[dict] = []
+        self.accounts: list[dict] = []
         # Where the form goes back to: "admin_family", "my_family" or "requests".
         self.form_parent = ""
 
@@ -327,14 +328,17 @@ class DirectoryScreens:
 
     def clear(self):
         """Forget everything, so the next person to sign in starts fresh."""
-        self.people, self.requests, self.admin_user, self.admin_family = [], [], None, {}
+        self.people, self.requests, self.accounts = [], [], []
+        self.admin_user, self.admin_family = None, {}
         self.search.value = ""
         self._draw_search()
         for view in self.views[1:]:
             view.controls = []
 
     # --- Search ---
-    def load(self) -> bool:
+    def load(self, name: str = "") -> bool:
+        """`name` is what to look for, if the search was typed on another screen."""
+        self.search.value = name or self.search.value
         people = self.call_api("GET", "/directory")
         if people is None:
             return False
@@ -687,7 +691,7 @@ class DirectoryScreens:
         found = self.call_api("GET", "/admin/family-requests")
         if found is None:
             return False
-        self.requests = found["requests"]
+        self.requests, self.accounts = found["requests"], found["accounts"]
         self.form_parent = "requests"
         rows = [
             person_row(
@@ -708,9 +712,11 @@ class DirectoryScreens:
         ] if rows else [ft.Text("Nobody is waiting for approval.", size=16, color=MUTED)]
         return True
 
-    def requests_summary(self) -> str:
-        count = len(self.requests)
-        return f"{count} waiting for approval" if count else "Nobody is waiting"
+    def open_request(self, party_id: int):
+        """Open one of the requests that `load_requests` found, if it still waits."""
+        request = next((r for r in self.requests if r["party_id"] == party_id), None)
+        if request:
+            self._open_request(request, self.accounts)
 
     def _open_waiting(self, party_id: int):
         """Open a request from the member's family."""

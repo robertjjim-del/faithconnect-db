@@ -48,12 +48,6 @@ def roles(db: Session, tenant_id: str) -> dict[str, Any]:
     }
 
 
-def count_serving(db: Session, tenant_id: str) -> int:
-    """How many people have a role now. Someone with two roles counts once."""
-    rows = db.execute(text(ROLES_SQL), {"tenant_id": tenant_id}).mappings()
-    return len({r["party_id"] for r in rows if not _has_ended(r)})
-
-
 def role_options(db: Session) -> list[dict[str, Any]]:
     """The roles people can serve in, without the ones that are about using the app."""
     rows = db.execute(

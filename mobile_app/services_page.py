@@ -14,19 +14,35 @@ from directory_screens import note
 from member_screens import AMBER, BLUE, INK, LINE, MUTED
 from service_calendar import ServiceCalendar
 from service_parts import (
-    DARK_BLUE, GREEN, PALE_GREEN, buttons, job_row, line_button, main_button, message, panel,
+    DARK_BLUE, GREEN, PAGE_PADDING, PALE_GREEN, buttons, job_row, line_button, main_button, message, panel,
     title, words,
 )
 
 
-def answers_in_words(answers: list[dict]) -> str:
-    """Such as "1 person can't do a job, 2 people offered to help", or nothing."""
-    parts = []
-    for kind, text in (("declined", "can’t do a job"), ("offer", "offered to help")):
-        count = sum(a["kind"] == kind for a in answers)
-        if count:
-            parts.append(f"{count} {'person' if count == 1 else 'people'} {text}")
-    return ", ".join(parts)
+def answer_row(answer: dict, on, back) -> ft.Control:
+    """Someone who can't do a job or offered to do one, with buttons for the admin.
+
+    `on` is `RotaScreens`, and `back` opens the screen that shows this, with what was `done`.
+    """
+    about = f"{answer['job']}, {answer['service']}"
+
+    def do(action, *options):
+        return on.in_background(lambda _e: action(answer, *options, back=back))
+
+    if answer["kind"] == "offer":
+        line = words(f"{answer['name']} offered to do this", DARK_BLUE)
+        row = [main_button("Approve", do(on.answer_offer, True), about),
+               line_button("Not this time", do(on.answer_offer, False), about)]
+    else:
+        line = words(f"{answer['name']} can’t do this", AMBER)
+        row = [main_button("Choose someone else", do(on.choose_instead), about),
+               line_button("Just take them off", do(on.take_off), about)]
+    return job_row(
+        answer, answer["job"], line,
+        *([message(answer["note"])] if answer["note"] else []),
+        *([note("Someone else is already on this job.")] if answer["is_filled"] else []),
+        buttons(*row),
+    )
 
 
 def count_jobs(jobs: int) -> str:
@@ -119,7 +135,7 @@ class ServicesPage:
 
     def draw(self):
         self.was_wide = self.is_wide
-        self.view.padding = 28 if self.is_wide else 16
+        self.view.padding = PAGE_PADDING if self.is_wide else 16
         groups = group_services(self.found)
         add = ft.FilledButton(
             "Add service", icon=ft.Icons.ADD, height=46, bgcolor=BLUE, color=ft.Colors.WHITE,
@@ -127,14 +143,7 @@ class ServicesPage:
         )
         controls: list[ft.Control] = [ft.Row(
             [
-                ft.Column(
-                    [
-                        *([ft.Text("Services and schedules", size=28, color=INK,
-                                   weight=ft.FontWeight.BOLD)] if self.is_wide else []),
-                        note("Tap a service to choose who does what"),
-                    ],
-                    spacing=2, expand=True,
-                ),
+                ft.Container(note("Tap a service to choose who does what"), expand=True),
                 add,
             ],
             spacing=12,
@@ -183,32 +192,11 @@ class ServicesPage:
             ))
         if not self.answers:
             rows.append(note("You have answered everything."))
-        rows += [self._answer(a) for a in self.answers]
+        rows += [answer_row(a, self.on, self.on.show_services) for a in self.answers]
         box = panel(*rows)
         if self.answers:
             box.border = ft.Border.all(1, "#D9A45B")
         return box
-
-    def _answer(self, answer: dict) -> ft.Control:
-        about = f"{answer['job']}, {answer['service']}"
-
-        def do(action, *options):
-            return self.on.in_background(lambda _e: action(answer, *options))
-
-        if answer["kind"] == "offer":
-            line = words(f"{answer['name']} offered to do this", DARK_BLUE)
-            row = [main_button("Approve", do(self.on.answer_offer, True), about),
-                   line_button("Not this time", do(self.on.answer_offer, False), about)]
-        else:
-            line = words(f"{answer['name']} can’t do this", AMBER)
-            row = [main_button("Choose someone else", do(self.on.choose_instead), about),
-                   line_button("Just take them off", do(self.on.take_off), about)]
-        return job_row(
-            answer, answer["job"], line,
-            *([message(answer["note"])] if answer["note"] else []),
-            *([note("Someone else is already on this job.")] if answer["is_filled"] else []),
-            buttons(*row),
-        )
 
     # --- The services and their jobs ---
     def _services(self, groups: list[dict], **options) -> ft.Control:
