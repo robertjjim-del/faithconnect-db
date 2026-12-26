@@ -44,6 +44,8 @@ class Person:
     login_id: str | None
     username: str | None
     is_waiting: bool
+    # An admin removed them from the church. Their record is kept.
+    has_left: bool
     identity: Identity
 
     @property
@@ -55,11 +57,15 @@ class Person:
 # Finding
 # ==============================================================================
 def _people(db: Session, tenant_id: str) -> list[Person]:
-    """Everyone in the church: approved, waiting, or with an active login only."""
+    """Everyone in the church: approved, waiting, or with an active login only.
+
+    It includes people who left, for their names in a family and in case they come back.
+    """
     rows = db.execute(
         text(
             """
             SELECT p.partyid, p.partyname, p.isunder18, s.status_desc = 'Pending' AS waiting,
+                   s.status_desc = 'Inactive' AS has_left,
                    l.userid, l.username, a.address1, a.address2, a.pincode,
                    ARRAY(SELECT c.contactvalue FROM public.partymode_of_contact c
                          JOIN public.partycontacttype t ON t.contacttypeid = c.contacttypeid
@@ -82,7 +88,7 @@ def _people(db: Session, tenant_id: str) -> list[Person]:
                 WHERE x.partyid = p.partyid ORDER BY x.addressid LIMIT 1
             ) a ON true
             WHERE p.tenantid = CAST(:tenant_id AS uuid) AND k.partytypename = 'Individual'
-              AND s.status_desc IN ('Active', 'Pending')
+              AND s.status_desc IN ('Active', 'Pending', 'Inactive')
             ORDER BY p.partyid
             """
         ),
@@ -91,7 +97,7 @@ def _people(db: Session, tenant_id: str) -> list[Person]:
     people = [
         Person(
             party_id=r["partyid"], login_id=r["userid"], username=r["username"],
-            is_waiting=r["waiting"],
+            is_waiting=r["waiting"], has_left=r["has_left"],
             identity=Identity(
                 name=r["partyname"] or "",
                 mobiles=tuple(filter(None, r["mobiles"])),
@@ -123,6 +129,7 @@ def _people(db: Session, tenant_id: str) -> list[Person]:
     return people + [
         Person(
             party_id=None, login_id=u["userid"], username=u["username"], is_waiting=False,
+            has_left=False,
             identity=Identity(name=directory._user_name(u), emails=(u["username"],)),
         )
         for u in logins
@@ -139,6 +146,7 @@ def _view(person: Person, links: list[dict[str, Any]], names: dict[int, str]) ->
         "name": person.identity.name,
         "username": person.username,
         "is_waiting": person.is_waiting,
+        "has_left": person.has_left,
         "relationship": place and (place[1].relationship_name or place[1].relationship),
         "family_of": place and names.get(place[0]),
     }
@@ -149,6 +157,7 @@ def possible_duplicates(db: Session, tenant_id: str) -> dict[str, Any]:
     people = _people(db, tenant_id)
     links = directory._links(db, tenant_id)
     names = {p.party_id: p.identity.name for p in people if p.party_id}
+    people = [p for p in people if not p.has_left]
     by_id = {p.party_id: p for p in people if p.party_id}
     decided = db.execute(
         text(
@@ -159,7 +168,7 @@ def possible_duplicates(db: Session, tenant_id: str) -> dict[str, Any]:
         {"tenant_id": tenant_id},
     ).all()
     return {
-        "pairs": _pairs(people, links, {(d.partyid, d.otherpartyid) for d in decided}),
+        "pairs": _pairs(people, links, names, {(d.partyid, d.otherpartyid) for d in decided}),
         "logins": [dict(r) for r in _login_requests(db, tenant_id)],
         "decided": [
             {
@@ -173,9 +182,9 @@ def possible_duplicates(db: Session, tenant_id: str) -> dict[str, Any]:
 
 
 def _pairs(
-    people: list[Person], links: list[dict[str, Any]], decided: set[tuple[int, int]]
+    people: list[Person], links: list[dict[str, Any]], names: dict[int, str],
+    decided: set[tuple[int, int]],
 ) -> list[dict[str, Any]]:
-    names = {p.party_id: p.identity.name for p in people if p.party_id}
     # A father and his son, or a husband and wife, are two people for certain.
     settled = decided | {
         tuple(sorted((link["parent_party"], link["child_party"]))) for link in links
@@ -308,7 +317,10 @@ def people_without_login(db: Session, tenant_id: str) -> list[dict[str, Any]]:
     people = _people(db, tenant_id)
     links = directory._links(db, tenant_id)
     names = {p.party_id: p.identity.name for p in people if p.party_id}
-    found = [_view(p, links, names) for p in people if not p.login_id and not p.is_waiting]
+    found = [
+        _view(p, links, names) for p in people
+        if not (p.login_id or p.is_waiting or p.has_left)
+    ]
     return sorted(found, key=lambda p: p["name"].lower())
 
 
@@ -496,14 +508,14 @@ def connect_login(
     """Give a person who has no login their login. Does not commit.
 
     What someone else chose for them stays as it is until they check it. If they
-    were waiting for approval, this approves them, because the admin has just
-    confirmed who they are.
+    were waiting for approval, or had been removed from the church, this lets them in,
+    because the admin has just confirmed who they are.
     """
     person = directory._person(db, tenant_id, party_id, lock=True)
     if directory._login_of(db, party_id):
         raise RefusedError(f"{person['partyname']} already has an app login.")
     directory.attach_login(db, party_id, directory._user(db, tenant_id, user_id, lock=True), by=by)
-    if person["waiting"]:
+    if person["waiting"] or person["has_left"]:
         directory.activate(db, party_id, by=by)
     # They change their own details from now on. A request to remove them stays.
     db.execute(

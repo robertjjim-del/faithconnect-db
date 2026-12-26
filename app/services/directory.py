@@ -582,7 +582,7 @@ def _approve_new(
 
 
 def activate(db: Session, party_id: int, by: str) -> None:
-    """Approve someone who is waiting. Does not commit."""
+    """Approve someone who is waiting, or bring back someone who left. Does not commit."""
     db.execute(
         text(
             "UPDATE public.party SET operation_status = "
@@ -879,7 +879,9 @@ def _person(
 ) -> dict[str, Any]:
     row = db.execute(
         text(
-            "SELECT p.partyid, p.partyname, p.isunder18, s.status_desc = 'Pending' AS waiting "
+            "SELECT p.partyid, p.partyname, p.isunder18, s.status_desc = 'Pending' AS waiting, "
+            # An admin removed them from this church.
+            "s.status_desc = 'Inactive' AS has_left "
             "FROM public.party p "
             "JOIN public.ref_partytype t ON t.partytypeid = p.partytypeid "
             "JOIN public.ref_status s ON s.statusid = p.operation_status "
@@ -1277,7 +1279,9 @@ def _remove(
     is_in_another = any(
         party_id in (link["parent_party"], link["child_party"]) for link in _links(db, tenant_id)
     )
-    if _login_of(db, party_id) is None and not is_in_another:
+    # The history of someone who was removed from the church is kept.
+    has_left = _person(db, tenant_id, party_id)["has_left"]
+    if _login_of(db, party_id) is None and not is_in_another and not has_left:
         _delete_person(db, party_id, by=by)
 
 

@@ -29,6 +29,15 @@ class Member(BaseModel):
     # Empty until the member has signed in for the first time.
     last_login_at: datetime | None
     is_you: bool
+    # They can be removed from this church, but not deactivated.
+    in_other_church: bool
+
+
+class MemberRemoved(BaseModel):
+    """What the admin may have to do after removing someone."""
+
+    # Coming rota jobs that they were going to do.
+    rota_jobs: int
 
 
 class MemberUpdate(BaseModel):

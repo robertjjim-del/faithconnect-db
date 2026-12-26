@@ -295,6 +295,11 @@ def main(page: ft.Page):
         if members.load() and members.load_people():
             page.update()
 
+    def show_member_removed(done: str):
+        show_members()
+        if session["token"]:  # None when the session ended and we were signed out
+            set_status(done, ft.Colors.GREEN_700)
+
     def show_member_details(_e=None):
         show_screen(members.details_view, "Person details", on_back=show_members)
 
@@ -393,6 +398,7 @@ def main(page: ft.Page):
         on_open_member=show_member_details, on_open_family=show_member_family,
         on_open_record=show_member_record,
         on_open_person=lambda party_id: duplicates.show_person(party_id, on_back=show_members),
+        on_removed=show_member_removed,
     )
     directory = DirectoryScreens(
         page, call_api, in_background,

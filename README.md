@@ -185,7 +185,12 @@ python -m app.create_admin --username you@example.com
 
 New accounts get the "Member" role, which gives no admin access.
 
-In the app, admins can list the members of their own church, change a member's role, and deactivate or reactivate an account. The routes are in `app/api/members.py`. An admin cannot change their own role or status, and cannot deactivate someone who also belongs to another church, because the account status is shared by all of a person's churches.
+In the app, admins can list the members of their own church, change a member's role, and deactivate or reactivate an account. The routes are in `app/api/members.py`. An admin cannot change their own role or status, and cannot deactivate someone who also belongs to another church, because the account status is shared by all of a person's churches. For them the app shows **Remove from this church** instead (`DELETE /admin/members/{user_id}`):
+
+- It ends their access to this church at once. Their login, password and other churches stay the same.
+- Their `party` record, past rotas, family links and safeguarding checks stay, but the record becomes Inactive and loses its login. They leave the directory, with any children they agreed for, and their coming rota jobs and offers are deleted. Their roles end the day before.
+- If they register again with the QR code, the admin is asked whether it is the same person, and a yes brings the old record back.
+- Someone who belongs only to this church is deactivated instead. Admins cannot remove themselves, so a church always keeps an admin.
 
 ## Family Directory
 
