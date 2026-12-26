@@ -9,7 +9,7 @@ from app.api.deps import require_admin
 from app.core.logger import get_logger
 from app.db.session import get_db
 from app.schemas.church import ChurchDetails
-from app.services import church, directory, duplicates, serving, volunteering
+from app.services import church, directory, duplicates, serving, signups, volunteering
 
 router = APIRouter(prefix="/admin", tags=["church"])
 logger = get_logger("app.api.church")
@@ -34,6 +34,7 @@ def home(admin: Admin, db: Db) -> dict[str, Any]:
             for c in serving.checks(db, tenant_id) if c["needs_action"]
         ],
         "duplicates": duplicates.count_to_check(db, tenant_id),
+        "signups": signups.count_waiting(db, tenant_id),
     }
 
 

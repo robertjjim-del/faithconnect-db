@@ -28,24 +28,35 @@ from app.services.password_reset import invite as invitation
 SendEmail = Callable[[], None]
 
 
+def lock_church(db: Session, tenant_id: str) -> None:
+    """Two admins, or two quick taps, must not make the same person twice."""
+    db.execute(
+        text("SELECT 1 FROM public.tenant WHERE tenantid = CAST(:id AS uuid) FOR UPDATE"),
+        {"id": tenant_id},
+    )
+
+
 def register(
-    db: Session, tenant_id: str, church: str, by: str, new: NewLogin
+    db: Session, tenant_id: str, church: str, by: str, new: NewLogin,
+    chosen_password: str | None = None,
 ) -> tuple[dict[str, Any], SendEmail | None]:
     """Create a login, or say who may be the same person.
 
     The `status` of the answer is "created", "match" with the `matches` to decide
     about, or "waiting" after the admin chose to decide later.
+
+    `chosen_password` is the hash of the password of someone who registered themselves
+    (see `app/services/signups.py`). They said that they are 18 or over.
     """
-    # Two admins, or two quick taps, must not make the same person twice.
-    db.execute(
-        text("SELECT 1 FROM public.tenant WHERE tenantid = CAST(:id AS uuid) FOR UPDATE"),
-        {"id": tenant_id},
-    )
+    lock_church(db, tenant_id)
     _refuse_existing(db, new.username)
-    _refuse_without_password(new.username, new.password)
+    if not chosen_password:
+        _refuse_without_password(new.username, new.password)
     typed = f"{new.firstname} {new.lastname}"
     matches = duplicates.matches_for_new(
-        db, tenant_id, Identity(typed, (new.mobile,) if new.mobile else (), (new.username,))
+        db, tenant_id,
+        Identity(typed, (new.mobile,) if new.mobile else (), (new.username,),
+                 is_under_18=False if chosen_password else None),
     )
     if new.decision == "later":
         _put_on_hold(db, tenant_id, by, new)
@@ -68,7 +79,17 @@ def register(
         if unseen and (new.decision is None or any(m["strength"] != FAMILY for m in unseen)):
             return {"status": "match", "matches": matches}, None
         user = _create(db, tenant_id, by, new.username, new.password, new.firstname, new.lastname)
-        party_id = _new_person(db, tenant_id, str(user.userid), new.mobile, matches, by)
+        party_id = _new_person(
+            db, tenant_id, str(user.userid), new.mobile, matches, by,
+            entered_by=str(user.userid) if chosen_password else by,
+        )
+        if chosen_password and party_id:
+            directory._set_under_18(db, party_id, False, by=by)
+            duplicates.ask_new_member_to_confirm(db, party_id, by)
+
+    if chosen_password:
+        user.password = chosen_password
+        db.flush()
 
     db.execute(
         text(
@@ -77,7 +98,9 @@ def register(
         ),
         {"tenant_id": tenant_id, "username": new.username},
     )
-    send_email = None if new.password else invitation(db, user, church)
+    send_email = (
+        None if new.password or chosen_password else invitation(db, user, church)
+    )
     answer = {
         "status": "created", "party_id": party_id, "emailed": send_email is not None,
         "user": {"userid": str(user.userid), "username": user.username},
@@ -139,7 +162,8 @@ def _create(
 
 
 def _new_person(
-    db: Session, tenant_id: str, user_id: str, mobile: str | None, matches: list[dict], by: str
+    db: Session, tenant_id: str, user_id: str, mobile: str | None, matches: list[dict], by: str,
+    entered_by: str,
 ) -> int | None:
     """Give a new login its own record, and remember who it is not.
 
@@ -147,8 +171,8 @@ def _new_person(
     """
     if directory._user(db, tenant_id, user_id)["role_id"] is None:
         return None
-    party_id = directory._party_for_user(db, tenant_id, user_id, by=by)
-    directory.save_contact(db, party_id, "Mobile", None, mobile, by)
+    party_id = directory._party_for_user(db, tenant_id, user_id, by=entered_by)
+    directory.save_contact(db, party_id, "Mobile", None, mobile, entered_by)
     duplicates.keep_apart(db, by, party_id, [
         m["party_id"] or directory._party_for_user(db, tenant_id, m["user_id"], by=by)
         for m in matches if m["strength"] != FAMILY

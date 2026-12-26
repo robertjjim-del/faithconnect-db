@@ -312,4 +312,4 @@ def test_the_home_screen_of_an_admin(rota, church, team, db):  # noqa: F811
     other.client = church.joseph.client
     other.sign_in("admin2@x.org")
     assert other("GET", "/admin/home") == {
-        "answers": [], "to_fill": [], "requests": [], "checks": [], "duplicates": 0}
+        "answers": [], "to_fill": [], "requests": [], "checks": [], "duplicates": 0, "signups": 0}

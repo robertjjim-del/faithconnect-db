@@ -185,4 +185,4 @@ def test_roles_and_checks_belong_to_one_church(admin, other):
 
 def test_nothing_waits_in_a_new_church(admin):
     assert admin("GET", "/admin/home") == {
-        "answers": [], "to_fill": [], "requests": [], "checks": [], "duplicates": 0}
+        "answers": [], "to_fill": [], "requests": [], "checks": [], "duplicates": 0, "signups": 0}

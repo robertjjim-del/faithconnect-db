@@ -75,4 +75,11 @@ login_by_user = AttemptLimiter(10, minutes=15)
 login_by_address = AttemptLimiter(50, minutes=15)
 reset_email_by_user = AttemptLimiter(5, minutes=60)
 reset_email_by_address = AttemptLimiter(30, minutes=60)
-ALL_LIMITERS = (login_by_user, login_by_address, reset_email_by_user, reset_email_by_address)
+join_by_user = AttemptLimiter(5, minutes=60)
+# Enough for a church where everyone registers at the end of one service.
+join_by_address = AttemptLimiter(300, minutes=60)
+join_number_by_user = AttemptLimiter(10, minutes=15)
+ALL_LIMITERS = (
+    login_by_user, login_by_address, reset_email_by_user, reset_email_by_address,
+    join_by_user, join_by_address, join_number_by_user,
+)

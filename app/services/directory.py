@@ -162,6 +162,8 @@ def my_listing(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
         # Whether someone else entered these details, and the login has not checked them yet.
         "needs_confirming": False,
         "added_by": None,
+        # They registered with the QR code, so nobody else entered anything.
+        "is_own_entry": False,
         "children": [],
         "cities": _cities(db),
         **_no_details(),
@@ -183,7 +185,13 @@ def my_listing(db: Session, tenant_id: str, user_id: str) -> dict[str, Any]:
     }
     listing["email"] = listing["email"] or _login_email(user)
     if needs_confirming(db, party_id):
-        listing |= {"needs_confirming": True, "added_by": _added_by(db, party_id)}
+        listing |= {
+            "needs_confirming": True, "added_by": _added_by(db, party_id),
+            "is_own_entry": db.execute(
+                text("SELECT createdby::text FROM public.party WHERE partyid = :id"),
+                {"id": party_id},
+            ).scalar() == str(user_id),
+        }
     return listing
 
 
