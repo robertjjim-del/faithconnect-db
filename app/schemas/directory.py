@@ -71,8 +71,16 @@ class FamilyMemberDetails(Details):
     agreed_date: date | None = None
 
 
+Relationship = Literal[
+    "husband", "wife", "child", "father", "mother", "brother", "sister", "other"
+]
+# For the relationship "other", such as "Grandmother".
+RelationshipName = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None
+
+
 class NewFamilyMember(FamilyMemberDetails):
-    relationship: Literal["husband", "wife", "child"]
+    relationship: Relationship
+    relationship_name: RelationshipName = None
     # A member who gives no mobile or email for an adult has to say so.
     has_no_contact: bool = False
 
@@ -80,7 +88,8 @@ class NewFamilyMember(FamilyMemberDetails):
 class LinkedFamilyMember(BaseModel):
     """Someone who has an app login already. They make their own choices."""
 
-    relationship: Literal["husband", "wife", "child"]
+    relationship: Relationship
+    relationship_name: RelationshipName = None
     user_id: uuid.UUID
     is_under_18: bool = Field(False, description="Only for a child")
 

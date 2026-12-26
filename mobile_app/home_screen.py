@@ -97,7 +97,7 @@ class HomeScreen:
 
     def counts(self) -> dict[str, int]:
         """The numbers in the menu."""
-        found = {"rota": len(self._to_answer())}
+        found = {"family_rota": len(self._to_answer())}
         if self.admin:
             found |= {"services": len(self.admin["answers"]),
                       "requests": len(self.admin["requests"]),
@@ -113,6 +113,10 @@ class HomeScreen:
     def _coming(self, state: str) -> list[dict]:
         today = date.today().isoformat()
         return [t for t in self.turns or [] if state_of(t, today) == state]
+
+    def _own_jobs(self) -> list[dict]:
+        """The member's own coming jobs. Those of their family are in Family rota."""
+        return [t for t in self._coming("on") if not t["relative"]]
 
     def _to_answer(self) -> list[dict]:
         return self._coming("ask")
@@ -182,7 +186,7 @@ class HomeScreen:
                 self._tiles("family", "listing")]
 
     def _admin(self, roomy: bool) -> list[ft.Control]:
-        mine = self._next() if self._coming("on") else []
+        mine = self._next() if self._own_jobs() else []
         if roomy:
             return [self._week(), self._columns(
                 [self._needs()], [*self._children(), self._to_fill(), *mine])]
@@ -192,7 +196,7 @@ class HomeScreen:
     # --- For everyone ---
     def _next(self) -> list[ft.Control]:
         """The next job, and the box to say why not under it."""
-        turn = next(iter(self._coming("on")), None)
+        turn = next(iter(self._own_jobs()), None)
         if turn is None:
             return [ft.Container(
                 ft.Column(
@@ -211,7 +215,7 @@ class HomeScreen:
         about = f"{name_of(turn)}, {turn['service']}"
         row = [
             *([ft.FilledButton(
-                f"{turn['relative'] or 'I'} can’t do this", height=44, bgcolor=ft.Colors.WHITE,
+                "I can’t do this", height=44, bgcolor=ft.Colors.WHITE,
                 color=DARK_BLUE, tooltip=about, on_click=self._do(self._ask_why, turn),
             )] if turn["can_answer"] and self.declining != key_of(turn) else []),
             ft.OutlinedButton(
@@ -307,7 +311,7 @@ class HomeScreen:
         )
 
     def _later(self) -> list[ft.Control]:
-        turns = self._coming("on")[1:1 + WAITING]
+        turns = self._own_jobs()[1:1 + WAITING]
         return [panel(title("Your jobs after that"),
                       *(job_row(t, name_of(t)) for t in turns))] if turns else []
 

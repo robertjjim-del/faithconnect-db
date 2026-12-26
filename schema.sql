@@ -500,7 +500,8 @@ CREATE TABLE public.partyrelationship (
     createddate timestamp with time zone DEFAULT now(),
     createdby uuid,
     lastupdateddate timestamp with time zone,
-    lastupdatedby uuid
+    lastupdatedby uuid,
+    relationname character varying(40)
 );
 
 

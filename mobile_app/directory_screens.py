@@ -1,7 +1,7 @@
 """The church directory screens, for members and for admins.
 
 Members get the search, the family page, "My directory listing" and "My family",
-where they ask to add their husband, wife and children. Admins also get these
+where they ask to add their husband, wife, children and other relatives. Admins also get these
 requests, and any member's family. Both use the same form for adding someone. `mobile_app.py`
 creates one `DirectoryScreens` and shows its views. The backend decides what may
 be shown; these screens only draw what it sends.
@@ -15,7 +15,12 @@ import flet as ft
 from member_screens import AMBER, BLUE, INK, LINE, MUTED, avatar
 
 BORDER = "#B9C5D8"
-RELATIONSHIPS = {"husband": "Husband", "wife": "Wife", "child": "Child"}
+RELATIONSHIPS = {
+    "husband": "Husband", "wife": "Wife", "child": "Child", "father": "Father",
+    "mother": "Mother", "brother": "Brother", "sister": "Sister", "other": "Other relative",
+}
+# The ones in a member's own household. The others are listed apart, and are adults.
+HOUSEHOLD = ("husband", "wife", "child")
 NO_LOGIN = "none"
 
 
@@ -31,6 +36,11 @@ def family_title(family: dict) -> str:
     if len(family["adults"]) == 1 and not family["children"]:
         return name
     return f"{name.split()[-1]} family"
+
+
+def relationship_of(person: dict) -> str:
+    """Such as "Father", or what someone wrote for another relative."""
+    return person["relationship_name"] or RELATIONSHIPS[person["relationship"]]
 
 
 def parse_date(value: str) -> date | None:
@@ -194,6 +204,43 @@ class SwitchRow(ft.Container):
     @property
     def on(self) -> bool:
         return bool(self.switch.value)
+
+
+class RelationshipPicker(ft.Column):
+    """The relationships as boxes to tap, two in a row. `on_pick` is called after each tap."""
+
+    def __init__(self, value: str):
+        self.value, self.on_pick = value, None
+        super().__init__(spacing=8)
+        self._draw()
+
+    def _pick(self, key: str):
+        self.value = key
+        self._draw()
+        if self.on_pick:
+            self.on_pick()
+
+    def _draw(self):
+        def box(key: str, label: str) -> ft.Control:
+            on = key == self.value
+
+            def pick(_e):
+                self._pick(key)
+
+            return ft.Semantics(
+                label=label, button=True, selected=on, exclude_semantics=True, on_tap=pick,
+                expand=True,
+                content=ft.Container(
+                    ft.Text(label, size=16, color="#0B4A9C" if on else INK,
+                            weight=ft.FontWeight.W_600 if on else ft.FontWeight.W_500),
+                    height=48, alignment=ft.Alignment.CENTER, border_radius=10, ink=True,
+                    bgcolor="#DCE8F8" if on else ft.Colors.WHITE,
+                    border=ft.Border.all(2, BLUE if on else LINE), on_click=pick,
+                ),
+            )
+
+        boxes = [box(key, label) for key, label in RELATIONSHIPS.items()]
+        self.controls = [ft.Row(boxes[n:n + 2], spacing=8) for n in range(0, len(boxes), 2)]
 
 
 class DetailFields:
@@ -564,7 +611,7 @@ class DirectoryScreens:
         rows = [
             person_row(
                 m["name"],
-                f"{RELATIONSHIPS[m['relationship']]}, " + (
+                f"{relationship_of(m)}, " + (
                     request_text(m)
                     or ("in the directory" if m["is_listed"] else "not in the directory")
                 ),
@@ -617,24 +664,30 @@ class DirectoryScreens:
                 ft.Text("You are under 18, so a parent adds your family.", size=16, color=MUTED)
             ]
             return True
-        rows = [
-            person_row(
-                m["name"],
-                f"{RELATIONSHIPS[m['relationship']]}, "
-                + (request_text(m)
-                   or ("manages their own details" if m["has_login"] and not m["is_under_18"]
-                       else "approved")),
-                lambda _e, m=m: self._open_own(family, m),
-            )
-            for m in family["members"]
-        ]
+        def group(name: str, is_household: bool) -> list[ft.Control]:
+            rows = [
+                person_row(
+                    m["name"],
+                    f"{relationship_of(m)}, "
+                    + (request_text(m)
+                       or ("manages their own details" if m["has_login"] and not m["is_under_18"]
+                           else "approved")),
+                    lambda _e, m=m: self._open_own(family, m),
+                )
+                for m in family["members"]
+                if (m["relationship"] in HOUSEHOLD) == is_household
+            ]
+            return [heading(name), ft.Column(rows, spacing=0)] if rows else []
+
+        groups = [*group("Husband or wife, and children", True),
+                  *group("Parents and other relatives", False)]
         self.my_family_view.controls = [
             ft.Text(
-                "Add your husband or wife and your children. Tap someone to change or remove them. "
-                "A church admin approves each change.",
+                "Add your husband or wife, children, parents and other relatives. Tap someone to "
+                "change or remove them. A church admin approves each change.",
                 size=16, color=MUTED,
             ),
-            ft.Column(rows, spacing=0) if rows else note("No family members added yet."),
+            *(groups or [note("No family members added yet.")]),
             primary_button("Add family member", lambda _e: self._open_new(family)),
         ]
         return True
@@ -672,7 +725,7 @@ class DirectoryScreens:
     def _person_heading(self, person: dict, state: str) -> list[ft.Control]:
         return [
             ft.Text(person["name"], size=22, weight=ft.FontWeight.BOLD, color=INK),
-            ft.Text(f"{RELATIONSHIPS[person['relationship']]}, {state}", size=16, color=MUTED),
+            ft.Text(f"{relationship_of(person)}, {state}", size=16, color=MUTED),
         ]
 
     def _ask_removal_button(self, person: dict) -> ft.Control:
@@ -697,7 +750,7 @@ class DirectoryScreens:
             person_row(
                 request["name"],
                 {"add": "New", "change": "Change", "remove": "Remove"}[request["kind"]]
-                + f": {request['relationship']} of {request['family_of']}",
+                + f": {relationship_of(request).lower()} of {request['family_of']}",
                 lambda _e, request=request: self._open_request(request, found["accounts"]),
             )
             for request in self.requests
@@ -759,7 +812,9 @@ class DirectoryScreens:
             ft.Row([account]),
             note(
                 "If they sign in to the app themselves, choose their login. Their own details and "
-                "choices are then used instead of these."
+                "choices are then used instead of these, and only they answer for their jobs on "
+                f"the rota. Without a login, {request['requested_by'] or 'the member'} can say if "
+                "they can’t do a job."
                 if not young else
                 "If this child signs in to the app, choose their login. A parent then chooses "
                 "again in “My directory listing”."
@@ -818,7 +873,7 @@ class DirectoryScreens:
         return ft.Column([
             ft.Text(request["name"], size=22, weight=ft.FontWeight.BOLD, color=INK),
             ft.Text(
-                f"{RELATIONSHIPS[request['relationship']]} of {request['family_of']}",
+                f"{relationship_of(request)} of {request['family_of']}",
                 size=16, color=MUTED,
             ),
             note(f"{what} by {request['requested_by'] or 'a member'} "
@@ -859,7 +914,7 @@ class DirectoryScreens:
         controls = [
             ft.Text(person["name"], size=22, weight=ft.FontWeight.BOLD, color=INK),
             ft.Text(
-                f"{RELATIONSHIPS[person['relationship']]}, "
+                f"{relationship_of(person)}, "
                 + ("in the directory" if person["is_listed"] else "not in the directory"),
                 size=16, color=MUTED,
             ),
@@ -886,15 +941,12 @@ class DirectoryScreens:
         person = person or {}
         own = self.form_parent == "my_family"
 
-        kind = ft.SegmentedButton(
-            segments=[
-                ft.Segment(value=key, label=ft.Text(label)) for key, label in RELATIONSHIPS.items()
-            ],
-            selected=[person.get("relationship") or
-                      ("child" if any(m["relationship"] != "child" for m in family["members"])
-                       else "wife")],
-            show_selected_icon=False,
-        )
+        kind = RelationshipPicker(person.get("relationship") or (
+            "child" if any(m["relationship"] in ("husband", "wife") for m in family["members"])
+            else "wife"))
+        related = text_field("How are they related?", person.get("relationship_name"),
+                             hint_text="Such as grandmother or uncle", max_length=40)
+        adults_only = note("For adults only. Someone under 18 is added by their own parent.")
         account = ft.Dropdown(
             label="App login",
             value=NO_LOGIN,
@@ -942,7 +994,7 @@ class DirectoryScreens:
         )
 
         def is_child() -> bool:
-            return kind.selected[0] == "child"
+            return kind.value == "child"
 
         def is_young() -> bool:
             return is_child() and under_18.on
@@ -950,6 +1002,8 @@ class DirectoryScreens:
         def arrange(_e=None):
             linked = account.value != NO_LOGIN
             under_18.visible = is_child()
+            adults_only.visible = new and kind.value not in HOUSEHOLD
+            related.visible = new and kind.value == "other"
             name_row.visible = agreement.visible = not linked
             details_box.visible = not linked and not is_young()
             no_contact.visible = own and new and not is_young()
@@ -969,11 +1023,15 @@ class DirectoryScreens:
             arrange()
             self.page.update()
 
-        kind.on_change = account.on_select = redraw
+        kind.on_pick = account.on_select = redraw
         under_18.switch.on_change = listed.switch.on_change = redraw
 
         def read() -> dict | None:
             """What to send, or None after marking what is wrong."""
+            related.error = None
+            if related.visible and not (related.value or "").strip():
+                related.error = "Such as grandmother or uncle"
+                return None
             if new and account.value != NO_LOGIN:
                 return {"user_id": account.value, "is_under_18": is_young()}
             first.error = None if (first.value or "").strip() else "Enter a name"
@@ -1006,7 +1064,9 @@ class DirectoryScreens:
             if body is None:
                 self.page.update()
             elif new:
-                body["relationship"] = kind.selected[0]
+                body["relationship"] = kind.value
+                if related.visible:
+                    body["relationship_name"] = related.value.strip()
                 self._send("POST", "/directory/my-family" if own
                            else f"/admin/members/{self.admin_user}/family", body)
             else:
@@ -1023,7 +1083,8 @@ class DirectoryScreens:
             )
         ]
         if new:
-            controls += [kind] if own else [kind, ft.Row([account])]
+            controls += [heading("How are they related to you?" if own else "Relationship"), kind,
+                         related, adults_only, *([] if own else [ft.Row([account])])]
         controls += [
             login_note, name_row, under_18, details_box, no_contact, agreement,
             primary_button("Send for approval" if own else "Save family member", self.in_background(save)),
