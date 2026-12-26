@@ -210,14 +210,15 @@ Someone can be added to a family first and get a login later. So that they are n
 
 ## Services and Rotas
 
-Admins open **Services and rota** to add services, the jobs each one needs, and who does each job on which date. Members see their own dates in **My rota**, and everyone's in **Services**. The routes are in `app/api/rota.py` and the rules in `app/services/rota.py` and `app/services/volunteering.py`. The screens for admins are in `mobile_app/rota_screens.py` and `mobile_app/services_page.py`, and those for members in `mobile_app/member_rota.py`.
+Admins open **Services and rota** to add services, the jobs each one needs, and who does each job on which date. Members see their own dates in **My rota**, and everyone's in **Services**. The routes are in `app/api/rota.py` and the rules in `app/services/rota.py` and `app/services/volunteering.py`. The screens for admins are in `mobile_app/rota_screens.py` and `mobile_app/services_page.py`, and those for members in `mobile_app/member_rota.py` and `mobile_app/my_rota.py`.
 
 - `startdate` and `enddate` in `partyserviceschedule`, and `enddate` in `activitiesassignment`, say when a service or job starts and stops. Stopping one keeps its past rotas, and a rota from the past can't be changed.
 - A service repeats every week, or is special (`isspecial`) and takes place once, on its `startdate`. Choosing several dates adds a special service for each one, with its own times and rota.
 - `servicename` is a name of the church's own, such as Christmas Service. If it is empty, the name comes from `ref_servicetype`.
 - An end that is earlier than the start is on the next day, such as 23:00 to 00:15.
-- Admins and members have the same calendar, by week or by month, in `mobile_app/service_calendar.py`. From 900 pixels wide it shows seven days side by side, with the rota of the chosen service under it. For admins the same service at the same time on several days is one entry in the list of services, and **Edit jobs** changes all its days.
+- Admins and members have the same calendar of services, by week or by month, in `mobile_app/service_calendar.py`. From 900 pixels wide it shows seven days side by side, with the rota of the chosen service under it. For admins the same service at the same time on several days is one entry in the list of services, and **Edit jobs** changes all its days.
 - The calendar and the time picker are in `mobile_app/calendar_fields.py`. A time that is not in `ref_timeslot` is added when an admin enters it.
+- **My rota** is a calendar of the member's own jobs, those of their children under 18, and their offers. Both calendars share `mobile_app/calendar_view.py`. The next job is always at the top. `GET /my-rota` starts today, or on an earlier date with `since`.
 - People waiting for approval can't be chosen. Someone with two jobs at one service gets a warning.
 - Under 18s, with or without a login, can be chosen only for a job an admin has opened to them (`openunder18` in `activitiesassignment`), on **Choose person**, in the job's menu or in **Edit jobs**. They can't be given a role. The app does not know which jobs need a DBS check, so the admin decides.
 - A parent linked by "Child Of" sees the child's jobs in **My rota** and accepts or declines each one (`isaccepted`, `answereddate` and `answeredby` in `activityassignment_individual`). They can change it until the day. A declined job counts as not filled. If no parent has a login, the rota tells the admin to ask them.

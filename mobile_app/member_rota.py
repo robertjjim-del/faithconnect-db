@@ -1,20 +1,21 @@
-"""The screens about services for every member: the calendar, who is serving, and My rota.
+"""The screens about services for every member: the calendar and who is serving.
+
+Their own jobs, in My rota, are in `my_rota.py`.
 
 `mobile_app.py` creates one `MemberRota` and opens it with `show_services` or
 `show_my_rota`. A member can say that they can't do a job, and offer to do one that
 nobody does. The backend decides who may do what.
 """
 
-from datetime import date
-
 import flet as ft
 
 from directory_screens import heading, note
 from member_screens import AMBER, INK, LINE, MUTED
+from my_rota import MyRota
 from service_calendar import ServiceCalendar
 from service_parts import (
-    DARK_BLUE, GREEN, WIDE, buttons, job_row, line_button, long_date, main_button, message, panel,
-    title, warning, words,
+    DARK_BLUE, WIDE, NoteForm, buttons, job_row, line_button, long_date, main_button, message,
+    panel, title, words,
 )
 
 # How many open jobs the page suggests.
@@ -27,34 +28,6 @@ def answers_summary(turns: list[dict]) -> str:
     if not count:
         return "See when you are serving"
     return f"{count} {'job' if count == 1 else 'jobs'} to accept for your children"
-
-
-class NoteForm:
-    """A box to write to the church admins, with a button to send it.
-
-    `on_send` gets the note, which can be empty only if `is_needed` is false.
-    """
-
-    def __init__(self, page: ft.Page, label: str, hint: str, send: str, is_needed: bool,
-                 on_send, on_cancel, in_background):
-        self.page, self.is_needed, self.on_send = page, is_needed, on_send
-        self.field = ft.TextField(
-            label=label, multiline=True, min_lines=3, max_lines=6, max_length=300,
-            border_color="#8D9BB3", border_radius=8, helper=hint,
-        )
-        self.controls = [
-            self.field,
-            buttons(main_button(send, in_background(self._send)),
-                    ft.TextButton("Cancel", height=44, on_click=in_background(on_cancel))),
-        ]
-
-    def _send(self, _e):
-        value = (self.field.value or "").strip()
-        self.field.error = "Please write a few words" if self.is_needed and not value else None
-        if self.field.error:
-            self.page.update()
-            return
-        self.on_send(value or None)
 
 
 class MemberRota:
@@ -70,13 +43,15 @@ class MemberRota:
             on_open=lambda s: self._open(s["service_id"], s["date"]),
             in_background=in_background, to_fill=lambda s: s["to_offer"] and f"{s['to_offer']} needed",
         )
-        self.services_view, self.date_view, self.my_rota_view = (
-            ft.ListView(expand=True, padding=16, spacing=16, visible=False) for _ in range(3)
+        self.my_rota = MyRota(
+            page, call_api, in_background, show_services=in_background(self.show_services))
+        self.services_view, self.date_view = (
+            ft.ListView(expand=True, padding=16, spacing=16, visible=False) for _ in range(2)
         )
         self.form = ft.Column(
             spacing=18, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, visible=False
         )
-        self.views = [self.services_view, self.date_view, self.my_rota_view, self.form]
+        self.views = [self.services_view, self.date_view, self.my_rota.view, self.form]
         self.was_wide = False
 
     def clear(self):
@@ -84,11 +59,13 @@ class MemberRota:
         for view in self.views:
             view.controls = []
         self.calendar.clear()
+        self.my_rota.clear()
 
     def resized(self, _e=None):
         self._fit_form()
         if self.services_view.visible and self.was_wide != self.calendar.is_wide:
             self.in_background(self.show_services)()
+        self.my_rota.resized()
 
     def _fit_form(self):
         self.form.width = 560 if (self.page.width or 0) >= WIDE else None
@@ -184,8 +161,7 @@ class MemberRota:
     def _job(self, found: dict, job: dict, back) -> ft.Control:
         about = f"{job['name']}, {found['name']}"
         when = {"date": found["date"], "service": found["name"], "start": found["start"],
-                "job": job["name"], "job_id": job["id"], "party_id": found["party_id"],
-                "child": None}
+                "job": job["name"], "job_id": job["id"], "party_id": found["party_id"]}
         controls: list[ft.Control] = [heading(job["name"])]
         if job["me"] == "serving":
             controls.append(words("You are serving", DARK_BLUE))
@@ -213,13 +189,12 @@ class MemberRota:
         )
 
     def _declined(self, turn: dict, text: str | None, back) -> list[ft.Control]:
-        """`turn` has the `job_id`, `party_id`, `date` and, for a child, their name."""
-        child = turn["child"]
+        """`turn` has the `job_id`, `party_id` and `date`."""
         return [
-            words(f"{child or 'You'} can’t do this. Your church admin has been told.", AMBER, 14),
+            words("You can’t do this. Your church admin has been told.", AMBER, 14),
             *([message(text)] if text else []),
             buttons(ft.TextButton(
-                f"{child or 'I'} can do it after all", height=44,
+                "I can do it after all", height=44,
                 on_click=self.in_background(lambda _e: self._answer(turn, True, None, back)),
             )),
         ]
@@ -248,9 +223,8 @@ class MemberRota:
             back()
 
     def _decline(self, turn: dict, back):
-        child = turn["child"]
-        self._show_form(f"{child or 'I'} can’t do this", turn, NoteForm(
-            self.page, f"Why can’t {child or 'you'} do it?",
+        self._show_form("I can’t do this", turn, NoteForm(
+            self.page, "Why can’t you do it?",
             "Only church admins see this.", "Tell my church admin",
             True, lambda text: self._answer(turn, False, text, back), back, self.in_background,
         ), "Your church admin will find someone else. Until then you can still change your mind.",
@@ -277,77 +251,5 @@ class MemberRota:
 
     # --- My rota ---
     def show_my_rota(self, _e=None):
-        turns = self.call_api("GET", "/my-rota")
-        if turns is not None:
-            self._draw_my_rota(turns)
-            self.show_screen(self.my_rota_view, "My rota", on_back=self.show_home, scroll=False)
-
-    def _status(self, turn: dict) -> list[ft.Control]:
-        """What was answered to this job, and what the member can do about it."""
-        child, answer = turn["child"], turn["answer"]
-        about = f"{turn['job']}, {turn['service']}"
-
-        def reply(_e):
-            self._answer(turn, True, None, self.show_my_rota)
-
-        def decline(_e):
-            self._decline(turn, self.show_my_rota)
-
-        if turn["offer"] in ("waiting", "refused"):
-            return self._offered(turn, turn["offer"], turn["note"], self.show_my_rota)
-        if answer == "declined":
-            if turn["can_answer"]:
-                return self._declined(turn, turn["note"], self.show_my_rota)
-            return [note("A parent declined this")]
-        if not turn["can_answer"]:
-            return [note("A parent accepted this" if answer == "accepted"
-                         else "Waiting for a parent to accept")]
-        if answer == "waiting":
-            return [
-                words("Please answer for your child", AMBER, 14),
-                buttons(main_button("Accept", self.in_background(reply), about),
-                        line_button("Decline", self.in_background(decline), about)),
-            ]
-        return [
-            *([words("Approved. You are on the rota.", GREEN, 14)]
-              if turn["offer"] == "approved" else []),
-            *([words("Accepted", GREEN, 14)] if answer == "accepted" else []),
-            buttons(line_button(f"{child or 'I'} can’t do this", self.in_background(decline),
-                                about)),
-        ]
-
-    def _draw_my_rota(self, turns: list[dict]):
-        serving = [t for t in turns if t["offer"] in (None, "approved")
-                   and t["answer"] != "declined"]
-        has_children = any(t["child"] for t in turns)
-        controls: list[ft.Control] = [ft.Text(
-            ("When you and your children are serving. Please accept or decline for your children."
-             if has_children else "When you are serving, and the jobs you offered to do.")
-            if turns else "You are not on a rota at the moment.",
-            size=16, color=MUTED,
-        )]
-        month = None
-        for turn in turns:
-            day = date.fromisoformat(turn["date"])
-            if (day.year, day.month) != month:
-                month = (day.year, day.month)
-                controls.append(heading(f"{day:%B %Y}"))
-            same_service = [
-                t for t in serving if all(
-                    t[key] == turn[key] for key in ("date", "service_id", "party_id"))
-            ]
-            controls.append(job_row(
-                turn, f"{turn['child']}: {turn['job']}" if turn["child"] else turn["job"],
-                *([note(f"With {', '.join(turn['with'])}")] if turn["with"] else []),
-                *self._status(turn),
-            ))
-            if len(same_service) > 1 and turn is same_service[-1]:
-                controls.append(warning(
-                    f"{turn['child'] + ' has' if turn['child'] else 'You have'} "
-                    f"{len(same_service)} jobs at the same service. Please ask "
-                    "your church admin if that is too many."))
-        controls.append(buttons(ft.TextButton(
-            "See all services, or volunteer", icon=ft.Icons.CALENDAR_MONTH, height=44,
-            on_click=self.in_background(self.show_services))))
-        self.my_rota_view.spacing = 8
-        self.my_rota_view.controls = controls
+        if self.my_rota.refresh():
+            self.show_screen(self.my_rota.view, "My rota", on_back=self.show_home, scroll=False)

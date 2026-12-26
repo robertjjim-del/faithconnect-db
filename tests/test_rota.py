@@ -187,11 +187,17 @@ def test_stopping_a_job_keeps_earlier_rotas(rota, db):  # noqa: F811
     assert rota.names(SOON - WEEK) == {"Welcome Team": ["Joseph Fernandes"]}
 
 
-def test_the_past_can_not_be_changed(rota, db):  # noqa: F811
+def test_the_past_can_not_be_changed(rota, church, db):  # noqa: F811
     job = rota.job(2)
     rota.put("Joseph Fernandes", job)
     had_a_rota_last_week(db, rota, job)
     last_week = SOON - WEEK
+    # Members can look back at it, but it is not among what is coming.
+    assert [t["date"] for t in church.joseph("GET", "/my-rota")] == [str(SOON)]
+    turns = church.joseph("GET", f"/my-rota?since={last_week}")
+    assert [(t["date"], t["start"], t["end"]) for t in turns] == [
+        (str(last_week), "10:00", "11:30"), (str(SOON), "10:00", "11:30")]
+    assert church.joseph("GET", f"/my-rota?since={SOON + WEEK}") == []
     person = rota.on(last_week)["jobs"][0]["people"][0]["party_id"]
     assert "past" in rota.put("Grace Okafor", job, last_week, 409)
     assert "past" in rota.admin("DELETE", f"/admin/jobs/{job}/people/{person}/{last_week}", expect=409)
