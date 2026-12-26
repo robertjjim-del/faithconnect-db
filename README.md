@@ -169,6 +169,12 @@ erDiagram
 
 ---
 
+## Start on a Windows PC
+
+Double-click **Start FaithConnect.bat**. It stops copies that are still running, switches to `main` and gets the newest version, installs new packages, starts the backend and the app, and opens the app in the browser at the address that phones on the same Wi-Fi can use. Close its window to stop FaithConnect. If a step fails, it says why and starts nothing.
+
+It needs Git, a `.venv` folder in the project and the `.env` file. The steps are in `scripts/start_app.py`. The backend runs without `--reload`, so double-click again after you change its code.
+
 ## Admin Accounts
 
 Only a logged-in admin can create accounts through `POST /register`. Each new account is linked to that admin's own church in `user_tenants` and to a person in `party`. An admin is a user whose row in `user_tenants` has the "Platform Admin" role. To create the first admin of a new database, or to make an existing account an admin, run this from the project root on a computer that has the `.env` file:
