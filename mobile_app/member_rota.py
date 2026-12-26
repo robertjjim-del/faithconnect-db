@@ -69,7 +69,7 @@ class MemberRota:
         if not isinstance(open_jobs, list) or not self.calendar.refresh():
             return
         is_wide = self.was_wide = self.calendar.is_wide
-        mine = [t for t in turns if not t["child"] and t["offer"] in (None, "approved")
+        mine = [t for t in turns if not t["relative"] and t["offer"] in (None, "approved")
                 and t["answer"] != "declined"]
 
         def rows(items: list[dict]) -> ft.Control:

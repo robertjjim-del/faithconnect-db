@@ -28,13 +28,13 @@ EDGE = "#D9A45B"
 
 
 def service_lines(service: dict, turns: list[dict], today: str) -> list[tuple[str, str]]:
-    """What the member and their children do at a service, and the colour of each line."""
+    """What the member and their family do at a service, and the colour of each line."""
     lines = []
     for turn in turns:
         if (turn["service_id"], turn["date"]) != (service["service_id"], service["date"]):
             continue
         state = state_of(turn, today)
-        name = name_of(turn) if turn["child"] else f"You: {turn['job']}"
+        name = name_of(turn) if turn["relative"] else f"You: {turn['job']}"
         if state in ("on", "ask", "parent"):
             lines.append((name if state == "on" else f"{name}, waiting for an answer",
                           DARK_BLUE if state == "on" else AMBER))
@@ -131,7 +131,7 @@ class HomeScreen:
 
         self.done, self.declining = "", key_of(turn)
         self.form = NoteForm(
-            self.page, f"Why can’t {turn['child'] or 'you'} do it?",
+            self.page, f"Why can’t {turn['relative'] or 'you'} do it?",
             "Only church admins see this.", "Tell my church admin", True,
             lambda text: self._answer(turn, False, text, "Your church admin has been told."),
             cancel, self.in_background,
@@ -211,7 +211,7 @@ class HomeScreen:
         about = f"{name_of(turn)}, {turn['service']}"
         row = [
             *([ft.FilledButton(
-                f"{turn['child'] or 'I'} can’t do this", height=44, bgcolor=ft.Colors.WHITE,
+                f"{turn['relative'] or 'I'} can’t do this", height=44, bgcolor=ft.Colors.WHITE,
                 color=DARK_BLUE, tooltip=about, on_click=self._do(self._ask_why, turn),
             )] if turn["can_answer"] and self.declining != key_of(turn) else []),
             ft.OutlinedButton(
@@ -241,7 +241,7 @@ class HomeScreen:
                 line_button("Decline", self._do(self._ask_why, turn), about),
             )]
             return job_row(turn, name_of(turn),
-                           words(f"Please answer for {turn['child']}", AMBER, 14), *controls)
+                           words(f"Please answer for {turn['relative']}", AMBER, 14), *controls)
 
         return [waiting_panel("Needs your answer", len(turns), [row(t) for t in turns])]
 

@@ -8,8 +8,9 @@
 
 Someone under 18 can do a job only if it is open to them (`openunder18`), and a
 parent accepts or declines each date (`isaccepted`). An adult is not asked, but can
-decline. A declined job is not filled. An admin then chooses someone else, or takes
-the person off, which ends it. Members' offers to help are in `volunteering.py`.
+decline. For an adult without a login, a husband, wife or parent can do that. A
+declined job is not filled. An admin then chooses someone else, or takes the person
+off, which ends it. Members' offers to help are in `volunteering.py`.
 
 A service whose end is earlier than its start ends the next day.
 Stopping a service or a job keeps the rotas from before that date.
@@ -27,11 +28,12 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.schemas.rota import Answer, JobChange, NewService, RotaPerson, ServiceChange, ServiceTime
-from app.services.directory import _own_young_children, _party_of_user
+from app.services.directory import _adults_without_login, _own_young_children, _party_of_user
 from app.services.errors import NotFoundError, RefusedError
 from app.services.people import chosen_person, church_party_for_change
 
 WEEK = timedelta(days=7)
+NOT_YOURS = "You can only answer for yourself, or for family without a login."
 # How far ahead the list of coming services goes.
 COMING = timedelta(days=28)
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -417,16 +419,19 @@ def remove_person(
 
 
 # ==============================================================================
-# A member's own rota, and their children's
+# A member's own rota, and their family's
 # ==============================================================================
 def my_rota(
     db: Session, tenant_id: str, user_id: str, since: date | None = None
 ) -> list[dict[str, Any]]:
-    """When the member and their children under 18 serve, from today or `since` on.
+    """When the member serves, and the family they answer for, from today or `since` on.
 
-    Each entry has the names of the others doing the same job. For a child, `child`
-    is their first name. `answer` is what a parent said, and is empty for an adult who
-    did not decline. The member's own offers are in the list too. `offer` is "waiting"
+    The family is their children under 18, and a husband, wife or grown-up children
+    without a login.
+
+    Each entry has the names of the others doing the same job. For someone else in the
+    family, `relative` is their first name. `answer` is what a parent said, and is empty
+    for an adult who did not decline. The member's own offers are in the list too. `offer` is "waiting"
     or "refused" if they are not on the rota, and "approved" if that put them on it.
     `can_answer` is false for someone under 18, whose parent answers.
     """
@@ -434,7 +439,10 @@ def my_rota(
     if me is None:
         return []
     since = since or date.today()
-    children = {c["partyid"]: c["name"] for c in _own_young_children(db, tenant_id, me)}
+    family = {
+        p["partyid"]: p["name"] for find in (_own_young_children, _adults_without_login)
+        for p in find(db, tenant_id, me)
+    }
     is_under_18 = _is_under_18(db, me)
     rows = db.execute(
         text(
@@ -455,7 +463,7 @@ def my_rota(
             ORDER BY lower(p.partyname), p.partyid
             """
         ),
-        {"ids": [me, *children], "since": since},
+        {"ids": [me, *family], "since": since},
     ).all()
     offers = {
         (o.job_id, o.day): o for o in db.execute(
@@ -480,7 +488,7 @@ def my_rota(
             "date": row.day, "job": row.job, "job_id": row.job_id, "service_id": row.service_id,
             "service": service["name"], "start": service["start"], "end": service["end"],
             "with": [],
-            "party_id": whose, "child": children.get(whose), "answer": None, "note": None,
+            "party_id": whose, "relative": family.get(whose), "answer": None, "note": None,
             "offer": None, "can_answer": whose != me or not is_under_18,
         })
 
@@ -501,7 +509,7 @@ def my_rota(
             entry(offer, me).update(offer=offer_state(offer.isapproved), note=offer.note)
     return sorted(
         turns.values(),
-        key=lambda t: (t["date"], t["start"], t["service"], t["job"], t["child"] or ""),
+        key=lambda t: (t["date"], t["start"], t["service"], t["job"], t["relative"] or ""),
     )
 
 
@@ -510,14 +518,18 @@ def answer(
 ) -> list[dict[str, Any]]:
     """Save what a parent says to a job for their child, or that an adult can't do theirs.
 
-    They can change it until the day, or until an admin chooses someone else.
+    The adult can be the member, or someone in their family who has no login. They can
+    change it until the day, or until an admin chooses someone else.
     """
     me = _party_of_user(db, tenant_id, user_id)
+    if me is None:
+        raise NotFoundError(NOT_YOURS)
     is_own = party_id == me and not _is_under_18(db, me)
-    if me is None or not is_own and party_id not in [
-        c["partyid"] for c in _own_young_children(db, tenant_id, me)
-    ]:
-        raise NotFoundError("Only a parent can answer for a child.")
+    adults = {p["partyid"]: p["name"] for p in _adults_without_login(db, tenant_id, me)}
+    children = {p["partyid"]: p["name"] for p in _own_young_children(db, tenant_id, me)}
+    if not is_own and party_id not in adults | children:
+        raise NotFoundError(NOT_YOURS)
+    is_adult = party_id not in children
     if day < date.today():
         raise RefusedError("A rota from the past can't be changed.")
     # An adult who can do it after all has nothing to accept, so the answer is emptied.
@@ -531,14 +543,16 @@ def answer(
             "AND assignmentdate = :day"
         ),
         {
-            "is_accepted": None if is_own and said.is_accepted else said.is_accepted,
-            "is_empty": is_own and said.is_accepted, "by": user_id,
+            "is_accepted": None if is_adult and said.is_accepted else said.is_accepted,
+            "is_empty": is_adult and said.is_accepted, "by": user_id,
             "note": None if said.is_accepted else said.note,
             "job_id": job_id, "party_id": party_id, "day": day,
         },
     )
     if saved.rowcount == 0:
-        raise NotFoundError(f"{'You are' if is_own else 'Your child is'} no longer on this rota.")
+        raise NotFoundError(
+            f"{'You are' if is_own else (adults | children)[party_id] + ' is'} no longer on this rota."
+        )
     db.commit()
     return my_rota(db, tenant_id, user_id)
 

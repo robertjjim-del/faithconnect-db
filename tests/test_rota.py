@@ -408,13 +408,13 @@ def test_a_parent_accepts_or_declines(rota, church, maria, db):  # noqa: F811
 
     assert (maria.on()["answer"], maria.on()["parent_has_login"]) == ("waiting", True)
     turn, = church.joseph("GET", "/my-rota")
-    assert (turn["child"], turn["answer"], turn["with"]) == ("Maria", "waiting", ["Grace Okafor"])
+    assert (turn["relative"], turn["answer"], turn["with"]) == ("Maria", "waiting", ["Grace Okafor"])
     own, = church.grace("GET", "/my-rota")
-    assert (own["child"], own["answer"], own["with"]) == (None, None, ["Maria"])
+    assert (own["relative"], own["answer"], own["with"]) == (None, None, ["Maria"])
 
     # Only a parent can answer, not another member and not the admin.
     for who in (church.grace, church.admin):
-        assert "Only a parent" in maria.answer(who, True, expect=404)
+        assert "only answer for" in maria.answer(who, True, expect=404)
     assert maria.answer(church.joseph, True)[0]["answer"] == "accepted"
     assert maria.on()["answer"] == "accepted"
     saved = db.execute(text(
@@ -449,5 +449,64 @@ def test_children_need_an_adult_at_the_same_service(rota, church, maria):  # noq
     rota.put("Joseph Fernandes", rota.job(16))
     assert not rota.on()["needs_adult"]
     # The parent's own job and the child's are separate entries.
-    assert [(t["child"], t["job"]) for t in church.joseph("GET", "/my-rota")] == [
+    assert [(t["relative"], t["job"]) for t in church.joseph("GET", "/my-rota")] == [
         (None, "Sound Desk Operator"), ("Maria", "Welcome Team")]
+
+
+def test_a_wife_without_a_login(rota, church, db):  # noqa: F811
+    """Her husband sees her jobs and says when she can't do one, until she has a login."""
+    job = rota.job(2)
+    church.add(church.joseph, ANITA)
+    rota.put("Anita Fernandes", job)
+    anita = rota.person("Anita Fernandes")["party_id"]
+
+    def answer(who, is_accepted, day=SOON, expect=None):
+        return who("PUT", f"/my-rota/{job}/{anita}/{day}",
+                   {"is_accepted": is_accepted, "note": "Visiting family"}, expect)
+
+    turn, = church.joseph("GET", "/my-rota")
+    assert (turn["relative"], turn["answer"], turn["can_answer"]) == ("Anita", None, True)
+    assert church.grace("GET", "/my-rota") == []
+    for who in (church.grace, church.admin):
+        assert "only answer for" in answer(who, False, expect=404)
+    turn, = answer(church.joseph, False)
+    assert (turn["answer"], turn["note"]) == ("declined", "Visiting family")
+    person, = rota.on()["jobs"][0]["people"]
+    assert (person["answer"], person["note"]) == ("declined", "Visiting family")
+    # She is an adult, so nothing is left to accept.
+    turn, = answer(church.joseph, True)
+    assert (turn["answer"], turn["note"]) == (None, None)
+    assert "Anita is no longer" in answer(church.joseph, False, SOON + WEEK, 404)
+
+    # Once she has a login, only she sees and answers it.
+    rota.admin("POST", f"/admin/people/{anita}/invite",
+               {"email": "anita@x.org", "password": "correct-horse"})
+    assert church.joseph("GET", "/my-rota") == []
+    assert "only answer for" in answer(church.joseph, False, expect=404)
+
+
+def test_a_wife_who_is_not_approved_yet(rota, church, db):  # noqa: F811
+    church.ask(church.joseph, ANITA)
+    found = db.execute(text("SELECT partyid FROM party WHERE partyname LIKE 'Anita%'")).scalar()
+    db.execute(text("INSERT INTO activityassignment_individual "
+                    "(activitiesassignmentid, partyid, assignmentdate) VALUES (:job, :id, :day)"),
+               {"job": rota.job(2), "id": found, "day": SOON})
+    db.commit()
+    assert church.joseph("GET", "/my-rota") == []
+    church.approve("Anita")
+    assert [t["relative"] for t in church.joseph("GET", "/my-rota")] == ["Anita"]
+
+
+def test_a_grown_up_child_without_a_login(rota, church):  # noqa: F811
+    job = rota.job(2)
+    church.add(church.joseph, {**MARIA, "is_under_18": False, "has_no_contact": True})
+    church.add(church.joseph, {"relationship": "child", "user_id": church.grace.id})
+    for name in ("Maria Fernandes", "Grace Okafor", "Joseph Fernandes"):
+        rota.put(name, job)
+    # Grace has a login, so only she sees hers. A child never answers for a parent.
+    turns = church.joseph("GET", "/my-rota")
+    assert [(t["relative"], t["answer"]) for t in turns] == [(None, None), ("Maria", None)]
+    assert [t["relative"] for t in church.grace("GET", "/my-rota")] == [None]
+    turns = church.joseph("PUT", f"/my-rota/{job}/{turns[1]['party_id']}/{SOON}",
+                          {"is_accepted": False, "note": "Exams"})
+    assert turns[1]["answer"] == "declined"
