@@ -692,6 +692,10 @@ def main(page: ft.Page):
     area = ft.Container(content, expand=True)
 
     def resized(_e=None):
+        # A phone can change size, as it hides its address bar, before the first screen is
+        # open. That screen then fits the new size when it opens.
+        if not shown:
+            return
         dress()
         page.update()
         rota.resized()
