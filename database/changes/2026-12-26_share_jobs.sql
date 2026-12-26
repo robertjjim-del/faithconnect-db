@@ -1,6 +1,6 @@
 -- Sharing jobs: two adults in a family see each other's jobs once both agree.
 --
--- Not applied to the live database yet. Run it before the app that needs it goes live.
+-- Applied to the live database on 2026-12-26. Do not run it again.
 -- To undo it, run 2026-12-26_share_jobs_undo.sql.
 --
 -- It adds two empty columns to the family links. No existing record changes.
